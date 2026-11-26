@@ -63,6 +63,7 @@ pub struct TerminalApp {
     ui_text: TextPainter,
     font_families: Vec<String>,
     viewport: Size,
+    scale: f64,
     pointer: Point,
     selecting: bool,
     modifiers: Modifiers,
@@ -100,6 +101,7 @@ impl TerminalApp {
             ui_text: TextPainter::new()?,
             font_families,
             viewport: Size::new(1000.0, 680.0),
+            scale: 1.0,
             pointer: Point::ZERO,
             selecting: false,
             modifiers: Modifiers::default(),
@@ -123,8 +125,8 @@ impl TerminalApp {
             num_lines: ((self.viewport.height - BAR - PAD * 2.0) / self.text.cell_height)
                 .floor()
                 .clamp(1.0, 500.0) as u16,
-            cell_width: self.text.cell_width as u16,
-            cell_height: self.text.cell_height as u16,
+            cell_width: (self.text.cell_width * self.scale).round().max(1.0) as u16,
+            cell_height: (self.text.cell_height * self.scale).round().max(1.0) as u16,
         }
     }
     fn add_tab(&mut self) -> Result<(), ApplicationError> {
@@ -738,7 +740,7 @@ impl TerminalApp {
     fn paint_terminal(&mut self, painter: &mut Painter<'_>) -> Result<(), ApplicationError> {
         let session = &self.tabs[self.active];
         // Copy visible cells, then release the lock before shaping text or submitting graphics.
-        let (cells, cursor, offset, selection, colors) = {
+        let (cells, cursor, offset, selection, colors, images) = {
             let term = session.term.lock();
             let content = term.renderable_content();
             (
@@ -750,10 +752,20 @@ impl TerminalApp {
                 content.display_offset,
                 content.selection,
                 *content.colors,
+                session.graphics.snapshot(
+                    content.display_offset,
+                    term.mode().contains(TermMode::ALT_SCREEN),
+                    (self.text.cell_width, self.text.cell_height),
+                    self.term_rect(),
+                ),
             )
         };
         let cw = self.text.cell_width;
         let ch = self.text.cell_height;
+        let image_origin = Point::new(PAD, BAR + PAD);
+        for image in images.iter().filter(|i| i.z < -1_073_741_824) {
+            image.paint(painter, image_origin);
+        }
         for (point, cell) in &cells {
             let row = point.line.0 + offset as i32;
             if row < 0 {
@@ -781,6 +793,9 @@ impl TerminalApp {
                     bg,
                 );
             }
+        }
+        for image in images.iter().filter(|i| i.z >= -1_073_741_824 && i.z < 0) {
+            image.paint(painter, image_origin);
         }
         let cursor_cell = cells
             .iter()
@@ -823,6 +838,9 @@ impl TerminalApp {
             if cell.flags.contains(Flags::STRIKEOUT) {
                 painter.fill_rect(Rect::new(x, y + ch * 0.55, width, 1.0), fg);
             }
+        }
+        for image in images.iter().filter(|i| i.z >= 0) {
+            image.paint(painter, image_origin);
         }
         let row = cursor.point.line.0 + offset as i32;
         if row >= 0
@@ -914,7 +932,11 @@ impl Application for TerminalApp {
         }
         let mut redraw = false;
         let size = metrics.logical_size();
-        if size != self.viewport && size.width > 0.0 && size.height > 0.0 {
+        if (size != self.viewport || metrics.scale != self.scale)
+            && size.width > 0.0
+            && size.height > 0.0
+        {
+            self.scale = metrics.scale;
             self.viewport = size;
             let dimensions = self.dimensions();
             for tab in &mut self.tabs {
@@ -1573,3 +1595,11 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "benchmarks.rs"]
+mod benchmarks;
+
+#[cfg(test)]
+#[path = "graphics_benchmarks.rs"]
+mod graphics_benchmarks;

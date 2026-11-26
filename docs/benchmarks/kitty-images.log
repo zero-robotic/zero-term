@@ -1,0 +1,28 @@
+   Compiling zero-term v0.1.0 (/Users/sunguanke/zero/zero-term)
+    Finished `release` profile [optimized] target(s) in 3.96s
+     Running unittests src/main.rs (/tmp/zero-term-kitty-baseline/target/release/deps/zero_term-6a7f2a96edb329d5)
+
+running 3 tests
+test app::graphics_benchmarks::graphics_performance_report ... IMAGE_SIZE png_1080p png_bytes=12524 wire_bytes=16781 rgba_bytes=8294400
+IMAGE_BENCH png_1080p_parse n=5 median_ms=0.059083 p95_ms=0.076666
+IMAGE_BENCH png_1080p_ready n=5 median_ms=4.901417 p95_ms=5.692792
+IMAGE_BENCH png_1080p_first_gpu_frame n=5 median_ms=10.672167 p95_ms=23.305875
+IMAGE_BENCH png_1080p_cached_scene n=100 median_ms=0.058125 p95_ms=0.071000
+IMAGE_BENCH png_1080p_cached_gpu_readback n=100 median_ms=3.725250 p95_ms=4.688583
+IMAGE_RESIDENT png_1080p bytes=8294400
+IMAGE_SIZE png_4k_noise png_bytes=28489430 wire_bytes=38069410 rgba_bytes=33177600
+IMAGE_BENCH png_4k_noise_parse n=5 median_ms=102.772166 p95_ms=118.137542
+IMAGE_BENCH png_4k_noise_ready n=5 median_ms=190.437708 p95_ms=200.969125
+IMAGE_BENCH png_4k_noise_first_gpu_frame n=5 median_ms=204.641917 p95_ms=213.803041
+IMAGE_BENCH png_4k_noise_cached_scene n=100 median_ms=0.056667 p95_ms=0.070708
+IMAGE_BENCH png_4k_noise_cached_gpu_readback n=100 median_ms=3.829417 p95_ms=4.577042
+IMAGE_RESIDENT png_4k_noise bytes=33177600
+ok
+test app::graphics_benchmarks::image_load_input_report ... IMAGE_BENCH idle_scene_including_lock n=100 median_ms=0.055208 p95_ms=0.067709
+IMAGE_BENCH idle_other_tab_pty_roundtrip n=100 median_ms=0.067834 p95_ms=0.072333
+IMAGE_BENCH upload_scene_including_lock n=148 median_ms=0.065333 p95_ms=0.102167
+IMAGE_BENCH upload_other_tab_pty_roundtrip n=148 median_ms=0.071375 p95_ms=0.082292
+ok
+test app::graphics_benchmarks::kitty_pty_visual ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 5.18s

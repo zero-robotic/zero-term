@@ -19,6 +19,11 @@ pub struct Proxy {
     tx: mpsc::Sender<Event>,
     dirty: Arc<AtomicBool>,
 }
+impl Proxy {
+    pub(crate) fn new(tx: mpsc::Sender<Event>, dirty: Arc<AtomicBool>) -> Self {
+        Self { tx, dirty }
+    }
+}
 impl EventListener for Proxy {
     fn send_event(&self, event: Event) {
         self.dirty.store(true, Ordering::Release);
@@ -34,6 +39,7 @@ impl EventListener for Proxy {
 
 pub struct Session {
     pub term: Arc<FairMutex<Term<Proxy>>>,
+    pub graphics: Arc<crate::graphics::Graphics>,
     pub title: String,
     pub exited: bool,
     pub size: WindowSize,
@@ -46,10 +52,7 @@ impl Session {
     pub fn new(title: String, size: WindowSize, shell: Option<tty::Shell>) -> io::Result<Self> {
         let (tx, events) = mpsc::channel();
         let dirty = Arc::new(AtomicBool::new(true));
-        let proxy = Proxy {
-            tx,
-            dirty: dirty.clone(),
-        };
+        let proxy = Proxy::new(tx, dirty.clone());
         let config = Config {
             scrolling_history: 10_000,
             ..Config::default()
@@ -59,6 +62,8 @@ impl Session {
             &TermSize::new(size.num_cols.into(), size.num_lines.into()),
             proxy.clone(),
         )));
+        let graphics = crate::graphics::Graphics::new(proxy.clone(), size);
+        term.lock().set_graphics(graphics.clone());
         let cwd = std::env::current_dir()
             .ok()
             .filter(|path| path.parent().is_some())
@@ -79,6 +84,7 @@ impl Session {
         drop(event_loop.spawn());
         Ok(Self {
             term,
+            graphics,
             title,
             exited: false,
             size,
@@ -109,9 +115,12 @@ impl Session {
             return;
         }
         self.size = size;
-        self.term
-            .lock()
-            .resize(TermSize::new(size.num_cols.into(), size.num_lines.into()));
+        {
+            // Keep pixel metrics and grid resize ordered with PTY commands.
+            let mut term = self.term.lock();
+            self.graphics.resize(size);
+            term.resize(TermSize::new(size.num_cols.into(), size.num_lines.into()));
+        }
         let _ = self.sender.send(Msg::Resize(size));
     }
     pub fn poll(&mut self) -> bool {

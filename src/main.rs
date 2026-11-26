@@ -1,4 +1,5 @@
 mod app;
+mod graphics;
 mod input;
 mod palette;
 mod process;

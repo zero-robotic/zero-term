@@ -5,6 +5,9 @@ edition = "2021"
 rust-version = "1.95"
 
 [dependencies]
+base64 = "0.22"
+png = "0.18"
+flate2 = "1"
 alacritty_terminal = "0.26.0"
 zui-app = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2", default-features = false, features = ["gpu", "clipboard"] }
 zui-platform = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
@@ -31,3 +34,7 @@ incremental = false
 zui-render-cpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
 zui-render-gpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
 pollster = "0.4"
+
+[patch.crates-io]
+alacritty_terminal = { path = "vendor/alacritty_terminal" }
+vte = { path = "vendor/vte" }

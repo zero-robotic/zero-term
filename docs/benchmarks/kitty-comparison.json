@@ -1,0 +1,295 @@
+{
+  "baseline_commit": "143e4aeddd251ef9721396c8f4d443b718a96550",
+  "rounds": 3,
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "samples": {
+    "baseline": [
+      {
+        "parse_text": {
+          "n": 10,
+          "median": 119.092232,
+          "p95": 122.15103,
+          "min": 112.869875,
+          "max": 122.15103,
+          "unit": "MiB/s"
+        },
+        "text_scene": {
+          "n": 100,
+          "median": 0.12225,
+          "p95": 0.145333,
+          "min": 0.112125,
+          "max": 0.236458,
+          "unit": "ms"
+        },
+        "text_gpu_readback": {
+          "n": 100,
+          "median": 4.915375,
+          "p95": 5.622375,
+          "min": 4.573583,
+          "max": 5.782917,
+          "unit": "ms"
+        },
+        "pty_roundtrip": {
+          "n": 100,
+          "median": 0.069125,
+          "p95": 0.072875,
+          "min": 0.065625,
+          "max": 0.07475,
+          "unit": "ms"
+        },
+        "pty_stream": {
+          "n": 5,
+          "median": 3.12793,
+          "p95": 3.138933,
+          "min": 3.110984,
+          "max": 3.138933,
+          "unit": "MiB/s"
+        }
+      },
+      {
+        "parse_text": {
+          "n": 10,
+          "median": 123.965304,
+          "p95": 132.656726,
+          "min": 113.670982,
+          "max": 132.656726,
+          "unit": "MiB/s"
+        },
+        "text_scene": {
+          "n": 100,
+          "median": 0.119667,
+          "p95": 0.137458,
+          "min": 0.108667,
+          "max": 0.164958,
+          "unit": "ms"
+        },
+        "text_gpu_readback": {
+          "n": 100,
+          "median": 4.7775,
+          "p95": 5.268625,
+          "min": 4.499083,
+          "max": 5.8835,
+          "unit": "ms"
+        },
+        "pty_roundtrip": {
+          "n": 100,
+          "median": 0.066666,
+          "p95": 0.072458,
+          "min": 0.065209,
+          "max": 0.138916,
+          "unit": "ms"
+        },
+        "pty_stream": {
+          "n": 5,
+          "median": 3.108411,
+          "p95": 3.190556,
+          "min": 3.04769,
+          "max": 3.190556,
+          "unit": "MiB/s"
+        }
+      },
+      {
+        "parse_text": {
+          "n": 10,
+          "median": 120.908652,
+          "p95": 124.621358,
+          "min": 116.19143,
+          "max": 124.621358,
+          "unit": "MiB/s"
+        },
+        "text_scene": {
+          "n": 100,
+          "median": 0.117333,
+          "p95": 0.135875,
+          "min": 0.108916,
+          "max": 0.145916,
+          "unit": "ms"
+        },
+        "text_gpu_readback": {
+          "n": 100,
+          "median": 4.838209,
+          "p95": 5.49375,
+          "min": 4.432417,
+          "max": 5.811958,
+          "unit": "ms"
+        },
+        "pty_roundtrip": {
+          "n": 100,
+          "median": 0.06725,
+          "p95": 0.111625,
+          "min": 0.065958,
+          "max": 0.227542,
+          "unit": "ms"
+        },
+        "pty_stream": {
+          "n": 5,
+          "median": 3.138966,
+          "p95": 3.167429,
+          "min": 3.093314,
+          "max": 3.167429,
+          "unit": "MiB/s"
+        }
+      }
+    ],
+    "kitty": [
+      {
+        "parse_text": {
+          "n": 10,
+          "median": 122.988423,
+          "p95": 130.564325,
+          "min": 121.369828,
+          "max": 130.564325,
+          "unit": "MiB/s"
+        },
+        "text_scene": {
+          "n": 100,
+          "median": 0.124708,
+          "p95": 0.142084,
+          "min": 0.112333,
+          "max": 0.151209,
+          "unit": "ms"
+        },
+        "text_gpu_readback": {
+          "n": 100,
+          "median": 4.870042,
+          "p95": 5.786666,
+          "min": 4.448917,
+          "max": 6.582542,
+          "unit": "ms"
+        },
+        "pty_roundtrip": {
+          "n": 100,
+          "median": 0.0665,
+          "p95": 0.07,
+          "min": 0.065334,
+          "max": 0.072459,
+          "unit": "ms"
+        },
+        "pty_stream": {
+          "n": 5,
+          "median": 3.122154,
+          "p95": 3.178399,
+          "min": 3.073219,
+          "max": 3.178399,
+          "unit": "MiB/s"
+        }
+      },
+      {
+        "parse_text": {
+          "n": 10,
+          "median": 123.347248,
+          "p95": 130.720436,
+          "min": 115.575671,
+          "max": 130.720436,
+          "unit": "MiB/s"
+        },
+        "text_scene": {
+          "n": 100,
+          "median": 0.120541,
+          "p95": 0.141,
+          "min": 0.108792,
+          "max": 0.15,
+          "unit": "ms"
+        },
+        "text_gpu_readback": {
+          "n": 100,
+          "median": 4.908375,
+          "p95": 5.471625,
+          "min": 4.535958,
+          "max": 7.654959,
+          "unit": "ms"
+        },
+        "pty_roundtrip": {
+          "n": 100,
+          "median": 0.066625,
+          "p95": 0.070125,
+          "min": 0.065292,
+          "max": 0.075167,
+          "unit": "ms"
+        },
+        "pty_stream": {
+          "n": 5,
+          "median": 3.025737,
+          "p95": 3.211657,
+          "min": 2.647196,
+          "max": 3.211657,
+          "unit": "MiB/s"
+        }
+      },
+      {
+        "parse_text": {
+          "n": 10,
+          "median": 122.759837,
+          "p95": 131.788305,
+          "min": 113.692263,
+          "max": 131.788305,
+          "unit": "MiB/s"
+        },
+        "text_scene": {
+          "n": 100,
+          "median": 0.122833,
+          "p95": 0.143209,
+          "min": 0.112375,
+          "max": 0.1605,
+          "unit": "ms"
+        },
+        "text_gpu_readback": {
+          "n": 100,
+          "median": 4.792958,
+          "p95": 5.478541,
+          "min": 4.424541,
+          "max": 6.284542,
+          "unit": "ms"
+        },
+        "pty_roundtrip": {
+          "n": 100,
+          "median": 0.066708,
+          "p95": 0.069042,
+          "min": 0.06525,
+          "max": 0.072125,
+          "unit": "ms"
+        },
+        "pty_stream": {
+          "n": 5,
+          "median": 3.136218,
+          "p95": 3.209644,
+          "min": 3.105667,
+          "max": 3.209644,
+          "unit": "MiB/s"
+        }
+      }
+    ]
+  },
+  "summary": {
+    "parse_text": {
+      "baseline": 120.908652,
+      "kitty": 122.988423,
+      "change_percent": 1.720117597539672,
+      "unit": "MiB/s"
+    },
+    "text_scene": {
+      "baseline": 0.119667,
+      "kitty": 0.122833,
+      "change_percent": 2.645675081685006,
+      "unit": "ms"
+    },
+    "text_gpu_readback": {
+      "baseline": 4.838209,
+      "kitty": 4.870042,
+      "change_percent": 0.6579500802879723,
+      "unit": "ms"
+    },
+    "pty_roundtrip": {
+      "baseline": 0.06725,
+      "kitty": 0.066625,
+      "change_percent": -0.9293680297397744,
+      "unit": "ms"
+    },
+    "pty_stream": {
+      "baseline": 3.12793,
+      "kitty": 3.122154,
+      "change_percent": -0.1846588638492519,
+      "unit": "MiB/s"
+    }
+  }
+}
