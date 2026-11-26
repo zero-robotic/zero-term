@@ -814,17 +814,8 @@ impl TerminalApp {
                 if let Some(extra) = cell.zerowidth() {
                     value.extend(extra);
                 }
-                self.text.paint_cell(
-                    painter,
-                    &value,
-                    Point::new(x, y),
-                    if cell.flags.contains(Flags::WIDE_CHAR) {
-                        2
-                    } else {
-                        1
-                    },
-                    fg,
-                )?;
+                self.text
+                    .paint_cell(painter, &value, Point::new(x, y), fg)?;
             }
             if cell.flags.intersects(Flags::ALL_UNDERLINES) {
                 painter.fill_rect(Rect::new(x, y + ch - 2.0, width, 1.0), fg);
@@ -857,13 +848,16 @@ impl TerminalApp {
                 if let Some(extra) = cell.zerowidth() {
                     value.extend(extra);
                 }
-                self.text.paint_cell(
-                    painter,
-                    &value,
-                    Point::new(x, y),
-                    if wide { 2 } else { 1 },
-                    BG,
-                )?;
+                // Only recolor ink inside the cursor; normal text may overhang
+                // its cell and must not be repainted outside this rectangle.
+                let mut result = Ok(());
+                painter.with_clip(
+                    Path::rectangle(Rect::new(x, y, if wide { 2.0 * cw } else { cw }, ch)),
+                    |p| {
+                        result = self.text.paint_cell(p, &value, Point::new(x, y), BG);
+                    },
+                );
+                result?;
             }
             if !self.preedit.is_empty() {
                 painter.fill_rect(
@@ -876,7 +870,8 @@ impl TerminalApp {
                     ),
                     BG,
                 );
-                self.text.paint(painter, &self.preedit, x, y, ACCENT)?;
+                self.text
+                    .paint_cell(painter, &self.preedit, Point::new(x, y), ACCENT)?;
             }
         }
         Ok(())
@@ -1254,6 +1249,278 @@ mod tests {
         app.set_settings_open(false);
         pointer(&mut app, 238.0, 18.0, false);
         assert_eq!(app.tabs.len(), 3);
+    }
+
+    #[test]
+    fn mixed_grid_wraps_and_cursor_reuses_the_original_glyphs() {
+        let mut app = TerminalApp::with_shell(
+            None,
+            Some(Shell::new(
+                "/bin/sh".into(),
+                vec!["-c".into(), "exit".into()],
+            )),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !app.tabs[0].exited && std::time::Instant::now() < deadline {
+            app.tabs[0].poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.tabs[0].exited);
+        let family = app.text.font_family().to_owned();
+        for size in [14.0, 24.0] {
+            app.text.configure(&family, size).unwrap();
+            let mut dimensions = app.dimensions();
+            dimensions.num_cols = 8;
+            dimensions.num_lines = 4;
+            app.tabs[0].resize(dimensions);
+            let mut parser: Processor = Processor::new();
+            {
+                let mut term = app.tabs[0].term.lock();
+                parser.advance(
+                    &mut *term,
+                    "\x1b[2J\x1b[HA中e\u{301}，ZQ文\x1b[2D".as_bytes(),
+                );
+                assert_eq!(term.grid().cursor.point, TermPoint::new(Line(1), Column(0)));
+                for (row, col, c) in [
+                    (0, 0, 'A'),
+                    (0, 1, '中'),
+                    (0, 3, 'e'),
+                    (0, 4, '，'),
+                    (0, 6, 'Z'),
+                    (0, 7, 'Q'),
+                    (1, 0, '文'),
+                ] {
+                    assert_eq!(term.grid()[TermPoint::new(Line(row), Column(col))].c, c);
+                }
+                assert!(term.grid()[TermPoint::new(Line(0), Column(2))]
+                    .flags
+                    .contains(Flags::WIDE_CHAR_SPACER));
+                assert_eq!(
+                    term.grid()[TermPoint::new(Line(0), Column(3))].zerowidth(),
+                    Some(&['\u{301}'][..])
+                );
+            }
+            let mut scene = Scene::new();
+            app.paint_terminal(&mut scene.painter()).unwrap();
+            let normal: Vec<_> = scene
+                .commands()
+                .iter()
+                .filter_map(|c| match c {
+                    Command::Glyphs {
+                        run,
+                        color,
+                        transform,
+                    } if *color == palette::FG => Some((run, transform)),
+                    _ => None,
+                })
+                .collect();
+            // Wide spacer cells do not paint an extra glyph or consume an extra advance.
+            assert_eq!(normal.len(), 7);
+            for ((run, transform), (row, col)) in
+                normal
+                    .iter()
+                    .zip([(0, 0), (0, 1), (0, 3), (0, 4), (0, 6), (0, 7), (1, 0)])
+            {
+                assert_eq!(run.font_size, size);
+                assert!(
+                    (transform.0[4] - PAD - f64::from(col) * app.text.cell_width).abs() < 0.001
+                );
+                if row == 1 {
+                    assert!(
+                        (transform.0[5] - normal[0].1 .0[5] - app.text.cell_height).abs() < 0.001
+                    );
+                }
+            }
+            let cursor = scene
+                .commands()
+                .iter()
+                .find_map(|c| match c {
+                    Command::Glyphs {
+                        run,
+                        color,
+                        transform,
+                    } if *color == BG => Some((run, transform)),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(cursor.0, normal[6].0);
+            assert_eq!(cursor.1, normal[6].1);
+            // Body glyphs are not clipped; only the cursor's recoloring is.
+            let clips: Vec<_> = scene
+                .commands()
+                .iter()
+                .filter_map(|c| match c {
+                    Command::PushClip { path, .. } => Some(path),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                clips,
+                vec![&Path::rectangle(Rect::new(
+                    PAD,
+                    BAR + PAD + app.text.cell_height,
+                    2.0 * app.text.cell_width,
+                    app.text.cell_height
+                ))]
+            );
+        }
+    }
+
+    // Exercise the production Alacritty -> grid -> Scene -> renderer path.
+    // Run explicitly: cargo test render_typography_matrix -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a GPU; writes typography review images to target/typography"]
+    fn render_typography_matrix() {
+        use zui_paint::{Frame, OffscreenRenderer};
+        let mut app = TerminalApp::with_shell(
+            None,
+            Some(Shell::new(
+                "/bin/sh".into(),
+                vec!["-c".into(), "exit".into()],
+            )),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !app.tabs[0].exited && std::time::Instant::now() < deadline {
+            app.tabs[0].poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.tabs[0].exited);
+        let mut cpu = zui_render_cpu::CpuRenderer::default();
+        let mut gpu =
+            pollster::block_on(zui_render_gpu::GpuRenderer::new(RenderLimits::default())).unwrap();
+        let output = std::path::Path::new("target/typography");
+        std::fs::create_dir_all(output).unwrap();
+        let primary = app.text.font_family().to_owned();
+        let mut families = vec![primary.clone()];
+        let available = app.text.service.font_family_names();
+        if let Some(alternate) = ["Monaco", "Consolas", "DejaVu Sans Mono"]
+            .iter()
+            .find(|name| **name != primary && available.iter().any(|f| f == **name))
+        {
+            families.push(alternate.to_string());
+        }
+        let sample = concat!(
+            "ASCII: MiWl0 0123456789 Alacritty main\r\n",
+            "中文渲染与终端网格：字体尺寸保持一致。\r\n",
+            "Mixed: 中文 ABC 中文 123 zui 接口更新\r\n",
+            "标点：，。；：！？（）《》  abc,.;:!?()\r\n",
+            "Marks: e\u{301} é x\u{302}\u{301} A\u{30a} Å  日本語 한글\r\n",
+            "┌──────────────┐\r\n│ 中文 ABC 123 │\r\n└──────────────┘\r\n",
+            "\x1b[31;44m中文彩色 ABC\x1b[0m  selection: 中文 ABC\r\n",
+            "Cursor: 中文 e\u{301}\x1b[3D"
+        );
+        let mut metadata = format!("GPU: {}\n", gpu.adapter_name());
+        for (font_index, family) in families.iter().enumerate() {
+            for size in [14.0, 24.0] {
+                app.text.configure(family, size).unwrap();
+                app.viewport = Size::new(1000.0, 540.0);
+                let dimensions = app.dimensions();
+                app.tabs[0].resize(dimensions);
+                let mut parser: Processor = Processor::new();
+                {
+                    let mut term = app.tabs[0].term.lock();
+                    parser.advance(&mut *term, "\x1b[0m\x1b[2J\x1b[H".as_bytes());
+                    parser.advance(&mut *term, sample.as_bytes());
+                    let mut selection = Selection::new(
+                        SelectionType::Simple,
+                        TermPoint::new(Line(8), Column(23)),
+                        Side::Left,
+                    );
+                    selection.update(TermPoint::new(Line(8), Column(29)), Side::Right);
+                    term.selection = Some(selection);
+                }
+                metadata.push_str(&format!(
+                    "font={family} size={size} cell={}x{}\n",
+                    app.text.cell_width, app.text.cell_height
+                ));
+                for scale in [1.0, 1.5, 2.0] {
+                    let extent = Extent::new((1000.0 * scale) as u32, (540.0 * scale) as u32);
+                    let metrics = WindowMetrics {
+                        extent,
+                        scale,
+                        occluded: false,
+                    };
+                    let mut scene = Scene::new();
+                    app.draw(&mut scene, metrics, Duration::ZERO).unwrap();
+                    // Same font chain and requested size, ordinary ZUI shaping.
+                    let reference_y = BAR + PAD + app.text.cell_height * 12.0;
+                    app.text
+                        .paint(
+                            &mut scene.painter(),
+                            "ZUI reference: 中文 ABC，。 e\u{301} 日本語 한글",
+                            PAD,
+                            reference_y,
+                            palette::FG,
+                        )
+                        .unwrap();
+                    let frame = Frame {
+                        extent,
+                        scale,
+                        background: BG,
+                    };
+                    for (name, renderer) in [
+                        ("cpu", &mut cpu as &mut dyn OffscreenRenderer),
+                        ("gpu", &mut gpu as &mut dyn OffscreenRenderer),
+                    ] {
+                        let pixels = renderer.render(&scene, frame).unwrap();
+                        let mut ppm =
+                            format!("P6\n{} {}\n255\n", extent.width, extent.height).into_bytes();
+                        for rgba in pixels.pixels().as_chunks::<4>().0 {
+                            ppm.extend_from_slice(&rgba[..3]);
+                        }
+                        let path =
+                            output.join(format!("font{font_index}-{size}-{scale}-{name}.ppm"));
+                        std::fs::write(path, ppm).unwrap();
+                    }
+                }
+            }
+        }
+        // Reproduce the reported long mixed-language Markdown paragraph, not
+        // just isolated glyph samples. Let Alacritty perform the wrapping.
+        app.text.configure(&primary, 14.0).unwrap();
+        app.viewport = Size::new(1000.0, 680.0);
+        let dimensions = app.dimensions();
+        app.tabs[0].resize(dimensions);
+        let document = include_str!("../README.md");
+        let paragraph = document.split("## zui").nth(1).unwrap_or(document);
+        {
+            let mut term = app.tabs[0].term.lock();
+            term.selection = None;
+            let mut parser: Processor = Processor::new();
+            parser.advance(&mut *term, "\x1b[0m\x1b[2J\x1b[H\x1b[?25l".as_bytes());
+            parser.advance(&mut *term, paragraph.replace('\n', "\r\n").as_bytes());
+        }
+        let extent = Extent::new(2000, 1360);
+        let mut scene = Scene::new();
+        app.draw(
+            &mut scene,
+            WindowMetrics {
+                extent,
+                scale: 2.0,
+                occluded: false,
+            },
+            Duration::ZERO,
+        )
+        .unwrap();
+        let pixels = gpu
+            .render(
+                &scene,
+                Frame {
+                    extent,
+                    scale: 2.0,
+                    background: BG,
+                },
+            )
+            .unwrap();
+        let mut ppm = b"P6\n2000 1360\n255\n".to_vec();
+        for rgba in pixels.pixels().as_chunks::<4>().0 {
+            ppm.extend_from_slice(&rgba[..3]);
+        }
+        std::fs::write(output.join("readme-gpu.ppm"), ppm).unwrap();
+        println!("{metadata}Images: {}", output.display());
+        std::fs::write(output.join("metrics.txt"), metadata).unwrap();
     }
 
     #[test]

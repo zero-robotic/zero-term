@@ -3591,6 +3591,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "libc",
+ "pollster",
  "zui-api",
  "zui-app",
  "zui-core",
@@ -3599,6 +3600,7 @@ dependencies = [
  "zui-paint",
  "zui-platform",
  "zui-render-cpu",
+ "zui-render-gpu",
  "zui-text",
  "zui-theme",
  "zui-types",

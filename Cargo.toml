@@ -29,3 +29,5 @@ incremental = false
 
 [dev-dependencies]
 zui-render-cpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-render-gpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+pollster = "0.4"

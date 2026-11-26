@@ -1,9 +1,9 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use zui_api::text::{TextAlign, TextLayout, TextRequest, TextService, TextStyle, TextWidth};
 use zui_app::ApplicationError;
-use zui_paint::{Painter, Path};
+use zui_paint::Painter;
 use zui_text::{ParleyText, TextLimits};
-use zui_types::{Affine, Color, Rect};
+use zui_types::{Affine, Color};
 
 fn is_symbol_family(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -47,45 +47,19 @@ fn fixed_advance(service: &mut ParleyText, style: &TextStyle) -> Result<f64, App
     Ok(width)
 }
 
-fn is_cjk(text: &str) -> bool {
-    text.chars().any(|c| {
-        matches!(c as u32,
-        0x2e80..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff |
-        0xfe30..=0xfe4f | 0xff01..=0xff60 | 0x20000..=0x323af)
-    })
-}
-
-/// Calibrate the ideographic em once per font configuration, never per glyph.
-/// Punctuation and narrow ink shapes retain their relative proportions.
-fn cjk_style(
-    service: &mut ParleyText,
-    style: &TextStyle,
-    width: f64,
-) -> Result<TextStyle, ApplicationError> {
-    let sample = service.layout(TextRequest {
-        text: "田",
-        style,
-        width: TextWidth::Unbounded,
-    })?;
-    let mut cjk = style.clone();
-    if sample.missing_glyph_count() == 0 && sample.size.width > 0.0 {
-        cjk.font_size *= (2.0 * width / sample.size.width) as f32;
-    }
-    Ok(cjk)
-}
-
 fn grid_metrics(
     service: &mut ParleyText,
     style: &TextStyle,
-    cjk: &TextStyle,
 ) -> Result<(f64, f64, f32), ApplicationError> {
     let width = fixed_advance(service, style)?;
     let mut ascent = 0.0_f32;
     let mut descent = 0.0_f64;
-    for sample in ["Mg", "中文", "あ한"] {
+    // Use the same requested size for every script. ZUI supplies line metrics,
+    // including leading; column allocation never changes those metrics.
+    for sample in ["MgÉgj", "中文，。", "あ한", "e\u{301}"] {
         let layout = service.layout(TextRequest {
             text: sample,
-            style: if is_cjk(sample) { cjk } else { style },
+            style,
             width: TextWidth::Unbounded,
         })?;
         let baseline = layout.first_baseline.unwrap_or(style.font_size);
@@ -98,8 +72,6 @@ fn grid_metrics(
 pub struct TextPainter {
     pub(crate) service: ParleyText,
     style: TextStyle,
-    cjk_style: TextStyle,
-    cell_cache: HashMap<String, TextLayout>,
     cache: HashMap<String, TextLayout>,
 
     baseline: f32,
@@ -184,14 +156,10 @@ impl TextPainter {
             line_height: 1.4,
             align: TextAlign::Start,
         };
-        let primary_width = fixed_advance(&mut service, &style)?;
-        let cjk_style = cjk_style(&mut service, &style, primary_width)?;
-        let (cell_width, cell_height, baseline) = grid_metrics(&mut service, &style, &cjk_style)?;
+        let (cell_width, cell_height, baseline) = grid_metrics(&mut service, &style)?;
         Ok(Self {
             service,
             style: style.clone(),
-            cjk_style,
-            cell_cache: HashMap::new(),
             fallback_families: style.families.clone(),
             cache: HashMap::new(),
             baseline,
@@ -260,54 +228,29 @@ impl TextPainter {
                 style.families.push(fallback.clone());
             }
         }
-        let primary_width = fixed_advance(&mut self.service, &style)?;
-        let cjk = cjk_style(&mut self.service, &style, primary_width)?;
-        let (width, height, baseline) = grid_metrics(&mut self.service, &style, &cjk)?;
+        let (width, height, baseline) = grid_metrics(&mut self.service, &style)?;
         self.baseline = baseline;
         self.cell_width = width;
         self.cell_height = height;
         self.style = style;
-        self.cjk_style = cjk;
         self.cache.clear();
-        self.cell_cache.clear();
         Ok(())
     }
-    /// All terminal cells (including cursor redraws) share shaping, baseline and
-    /// clipping. Column allocation comes from Alacritty, never from glyph width.
+    /// Shape at the configured size and place the cluster at its grid origin.
+    /// Alacritty owns column allocation; font advances do not resize the grid.
+    /// Preserve bearings and combining-mark offsets, including ink overhang.
+    /// The caller clips the terminal viewport (or the cursor recoloring area).
     pub fn paint_cell(
         &mut self,
         painter: &mut Painter<'_>,
         text: &str,
         origin: zui_types::Point,
-        columns: u8,
         color: Color,
     ) -> Result<(), ApplicationError> {
-        if !self.cell_cache.contains_key(text) {
-            if self.cell_cache.len() >= 4096 {
-                self.cell_cache.clear();
-            }
-            let style = if columns == 2 && is_cjk(text) {
-                &self.cjk_style
-            } else {
-                &self.style
-            };
-            let layout = self.service.layout(TextRequest {
-                text,
-                style,
-                width: TextWidth::Unbounded,
-            })?;
-            self.cell_cache.insert(text.to_owned(), layout);
-        }
-        let layout = &self.cell_cache[text];
-        let width = self.cell_width * f64::from(columns);
-        let dx = ((width - layout.size.width) / 2.0).max(0.0);
+        self.cache_layout(text)?;
+        let layout = &self.cache[text];
         let dy = f64::from(self.baseline - layout.first_baseline.unwrap_or(self.baseline));
-        painter.with_clip(
-            Path::rectangle(Rect::new(origin.x, origin.y, width, self.cell_height)),
-            |p| {
-                layout.paint_at(p, origin.x + dx, origin.y + dy, color);
-            },
-        );
+        layout.paint_at(painter, origin.x, origin.y + dy, color);
         Ok(())
     }
     fn cache_layout(&mut self, text: &str) -> Result<(), ApplicationError> {
@@ -349,68 +292,6 @@ impl PaintAt for TextLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    #[ignore = "writes a local typography comparison image"]
-    fn render_typography_comparison() {
-        use zui_paint::{Frame, OffscreenRenderer, Scene};
-        let mut text = TextPainter::new().unwrap();
-        let sample = "中文渲染与终端网格 Alacritty main 012345";
-        let mut scene = Scene::new();
-        let mut p = scene.painter();
-        for row in 0..2 {
-            let mut x = 20.0;
-            let y = 20.0 + row as f64 * 55.0;
-            for c in sample.chars() {
-                let wide = !c.is_ascii();
-                let width = text.cell_width * if wide { 2.0 } else { 1.0 };
-                if row == 1 {
-                    text.paint_cell(
-                        &mut p,
-                        &c.to_string(),
-                        zui_types::Point::new(x, y),
-                        if wide { 2 } else { 1 },
-                        Color::WHITE,
-                    )
-                    .unwrap();
-                } else {
-                    let layout = text
-                        .service
-                        .layout(TextRequest {
-                            text: &c.to_string(),
-                            style: &text.style,
-                            width: TextWidth::Unbounded,
-                        })
-                        .unwrap();
-                    layout.paint_at(
-                        &mut p,
-                        x + ((width - layout.size.width) / 2.0).max(0.0),
-                        y + f64::from(text.baseline - layout.first_baseline.unwrap()),
-                        Color::WHITE,
-                    );
-                }
-                x += width;
-            }
-        }
-        let pixels = zui_render_cpu::CpuRenderer::default()
-            .render(
-                &scene,
-                Frame {
-                    extent: zui_types::Extent::new(1100, 260),
-                    scale: 2.0,
-                    background: Color::rgb(20, 24, 34),
-                },
-            )
-            .unwrap();
-        let mut ppm = b"P6\n1100 260\n255\n".to_vec();
-        for rgba in pixels.pixels().as_chunks::<4>().0 {
-            ppm.extend_from_slice(&rgba[..3]);
-        }
-        std::fs::write(
-            std::env::temp_dir().join("zero-term-font-comparison.ppm"),
-            ppm,
-        )
-        .unwrap();
-    }
     #[test]
     #[ignore = "requires an installed Nerd Font or ZERO_TERM_SYMBOL_FONT"]
     fn prompt_icons_have_real_glyphs() {
@@ -457,47 +338,61 @@ mod tests {
     }
 
     #[test]
-    fn grid_rendering_preserves_size_baseline_and_column_allocation() {
+    fn grid_preserves_requested_size_and_shaped_cluster_positions() {
         let mut text = TextPainter::new().unwrap();
         for size in [8.0, 14.0, 24.0, 32.0] {
             let family = text.font_family().to_owned();
             text.configure(&family, size).unwrap();
-            for (value, columns) in [
-                ("M", 1),
-                ("i", 1),
-                ("中", 2),
-                ("文", 2),
-                ("，", 2),
-                ("。", 2),
-                ("e\u{301}", 1),
+            // Includes narrow punctuation, wide characters and overhanging marks.
+            for value in [
+                "M",
+                "i",
+                "中",
+                "文",
+                "，",
+                "。",
+                "あ",
+                "한",
+                "e\u{301}",
+                "x\u{302}\u{301}",
+                "│",
+                "─",
             ] {
+                let shaped = text
+                    .service
+                    .layout(TextRequest {
+                        text: value,
+                        style: &text.style,
+                        width: TextWidth::Unbounded,
+                    })
+                    .unwrap();
                 let mut scene = zui_paint::Scene::new();
                 text.paint_cell(
                     &mut scene.painter(),
                     value,
                     zui_types::Point::new(10.0, 20.0),
-                    columns,
                     Color::WHITE,
                 )
                 .unwrap();
-                let layout = &text.cell_cache[value];
-                assert_eq!(layout.missing_glyph_count(), 0);
-                assert!(layout.runs.iter().all(|run| run.font_size
-                    == if is_cjk(value) {
-                        text.cjk_style.font_size
-                    } else {
-                        size
-                    }));
-                if is_cjk(value) {
-                    assert!((layout.size.width - 2.0 * text.cell_width).abs() < 0.1);
+                assert_eq!(shaped.missing_glyph_count(), 0, "{value}");
+                let commands = scene.commands();
+                // No per-cell clipping, scaling, centering or extra glyphs.
+                assert_eq!(commands.len(), shaped.runs.len());
+                for (command, original) in commands.iter().zip(&shaped.runs) {
+                    let zui_paint::Command::Glyphs { run, transform, .. } = command else {
+                        panic!("unexpected clipping/drawing command")
+                    };
+                    assert_eq!(run.font_size, size);
+                    assert_eq!(run.glyphs, original.glyphs);
+                    assert_eq!(
+                        *transform,
+                        Affine::translate(
+                            10.0,
+                            20.0 + f64::from(text.baseline - shaped.first_baseline.unwrap())
+                        )
+                    );
                 }
-                let expected = Affine::translate(
-                    10.0 + ((f64::from(columns) * text.cell_width - layout.size.width) / 2.0)
-                        .max(0.0),
-                    20.0 + f64::from(text.baseline - layout.first_baseline.unwrap()),
-                );
-                assert!(scene.commands().iter().any(|command| matches!(command, zui_paint::Command::Glyphs { transform, .. } if *transform == expected)));
-                assert!(text.cell_height >= layout.size.height - 0.01);
+                assert!(text.cell_height >= shaped.size.height - 0.01);
             }
         }
     }
