@@ -101,7 +101,11 @@ impl Session {
         self.write(bytes);
     }
     pub fn resize(&mut self, size: WindowSize) {
-        if self.size.num_cols == size.num_cols && self.size.num_lines == size.num_lines {
+        if self.size.num_cols == size.num_cols
+            && self.size.num_lines == size.num_lines
+            && self.size.cell_width == size.cell_width
+            && self.size.cell_height == size.cell_height
+        {
             return;
         }
         self.size = size;

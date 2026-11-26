@@ -13,15 +13,21 @@ use alacritty_terminal::{
     vte::ansi::CursorShape,
 };
 use std::time::Duration;
-use zui_api::clipboard::Clipboard;
+use zui_api::{
+    action::ActionId,
+    clipboard::Clipboard,
+    layout::{Dimension, Edges},
+};
 use zui_app::{clipboard::NativeClipboard, Application, ApplicationError};
+use zui_core::Tree;
 use zui_input::{InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta};
+use zui_layout::TaffyLayout;
 use zui_paint::{Painter, Path, Scene};
 use zui_platform::{ImeRequest, ImeSessionId, WindowAction, WindowEvent, WindowMetrics};
 use zui_types::{Color, Point, Rect, Size};
+use zui_widgets::{TabChanged, TabCloseRequested, TabId, TabOption, TabsView};
 
-const BAR: f64 = 50.0;
-const FOOTER: f64 = 26.0;
+const BAR: f64 = 38.0;
 const PAD: f64 = 12.0;
 const POLL: Duration = Duration::from_millis(16);
 
@@ -44,6 +50,9 @@ fn rounded_rect(x: f64, y: f64, w: f64, h: f64, radius: f64) -> Path {
 
 pub struct TerminalApp {
     tabs: Vec<Session>,
+    tab_ids: Vec<TabId>,
+    tab_tree: Option<Tree>,
+    tab_layout: TaffyLayout,
     active: usize,
     next_id: usize,
     ime_generation: u64,
@@ -51,6 +60,8 @@ pub struct TerminalApp {
     mouse_button: Option<u8>,
     scroll_remainder: f64,
     text: TextPainter,
+    ui_text: TextPainter,
+    font_families: Vec<String>,
     viewport: Size,
     pointer: Point,
     selecting: bool,
@@ -59,6 +70,8 @@ pub struct TerminalApp {
     preedit: String,
     notice: String,
     blink: bool,
+    settings_open: bool,
+    cursor_blink: bool,
     clipboard: NativeClipboard,
     smoke: Option<Duration>,
 }
@@ -70,15 +83,22 @@ impl TerminalApp {
         smoke: Option<Duration>,
         shell: Option<alacritty_terminal::tty::Shell>,
     ) -> Result<Self, ApplicationError> {
+        let mut text = TextPainter::new()?;
+        let font_families = text.font_families();
         let mut app = Self {
             tabs: Vec::new(),
+            tab_ids: Vec::new(),
+            tab_tree: None,
+            tab_layout: TaffyLayout::default(),
             active: 0,
             next_id: 1,
             ime_generation: 0,
             shell,
             mouse_button: None,
             scroll_remainder: 0.0,
-            text: TextPainter::new()?,
+            text,
+            ui_text: TextPainter::new()?,
+            font_families,
             viewport: Size::new(1000.0, 680.0),
             pointer: Point::ZERO,
             selecting: false,
@@ -87,6 +107,8 @@ impl TerminalApp {
             preedit: String::new(),
             notice: String::new(),
             blink: true,
+            settings_open: false,
+            cursor_blink: false,
             clipboard: NativeClipboard::default(),
             smoke,
         };
@@ -98,7 +120,7 @@ impl TerminalApp {
             num_cols: ((self.viewport.width - PAD * 2.0) / self.text.cell_width)
                 .floor()
                 .clamp(2.0, 1000.0) as u16,
-            num_lines: ((self.viewport.height - BAR - FOOTER - PAD * 2.0) / self.text.cell_height)
+            num_lines: ((self.viewport.height - BAR - PAD * 2.0) / self.text.cell_height)
                 .floor()
                 .clamp(1.0, 500.0) as u16,
             cell_width: self.text.cell_width as u16,
@@ -111,6 +133,7 @@ impl TerminalApp {
             self.dimensions(),
             self.shell.clone(),
         )?;
+        self.tab_ids.push(TabId(self.next_id as u64));
         self.next_id += 1;
         self.tabs.push(session);
         self.switch(self.tabs.len() - 1);
@@ -127,6 +150,7 @@ impl TerminalApp {
     }
     fn close(&mut self, index: usize) {
         self.tabs.remove(index);
+        self.tab_ids.remove(index);
         let next = if index < self.active {
             self.active - 1
         } else {
@@ -134,39 +158,274 @@ impl TerminalApp {
         };
         self.switch(next);
     }
-    fn tab_width(&self) -> f64 {
-        ((self.viewport.width - 60.0).max(1.0) / self.tabs.len().max(1) as f64).clamp(1.0, 240.0)
+    fn tab_strip_width(&self) -> f64 {
+        (self.viewport.width - 104.0)
+            .max(1.0)
+            .min(240.0 * self.tabs.len().max(1) as f64)
     }
-    fn tab_rect(&self, index: usize) -> Rect {
-        Rect::new(
-            8.0 + index as f64 * self.tab_width(),
-            6.0,
-            (self.tab_width() - 4.0).max(0.0),
-            36.0,
-        )
+    fn sync_tab_tree(&mut self) -> Result<(), ApplicationError> {
+        let options = self
+            .tabs
+            .iter()
+            .zip(&self.tab_ids)
+            .map(|(session, id)| {
+                let title: String = session.title.chars().filter(|c| !c.is_control()).collect();
+                TabOption::new(
+                    *id,
+                    if session.exited {
+                        format!("{title} · done")
+                    } else {
+                        title
+                    },
+                )
+            })
+            .collect();
+        let mut tabs = TabsView::themed(
+            &zui_theme::Theme::desktop_dark(),
+            options,
+            vec![self.ui_text.font_family().to_owned()],
+            self.tab_ids.get(self.active).copied(),
+            ActionId(1),
+        );
+        tabs.compact = false;
+        tabs.closable = self.tab_ids.iter().copied().collect();
+        tabs.text_style.font_size = 14.0;
+        tabs.header_style.min_height = 28.0;
+        tabs.header_style.padding_y = 2.0;
+        tabs.header_style.radius = 10.0;
+        for colors in [
+            &mut tabs.header_style.normal,
+            &mut tabs.header_style.hovered,
+            &mut tabs.header_style.pressed,
+        ] {
+            colors.background = Color::rgb(28, 33, 45);
+            colors.text = Color::rgb(166, 175, 191);
+            colors.selected_background = Color::rgb(42, 49, 64);
+            colors.selected_text = Color::rgb(210, 216, 228);
+            colors.border = Color::rgb(32, 38, 51);
+        }
+        tabs.header_style.hovered.background = Color::rgb(35, 41, 55);
+        tabs.layout.width = Dimension::Length(self.tab_strip_width() as f32);
+        tabs.layout.height = Dimension::Length(28.0);
+        tabs.layout.margin = Edges {
+            left: 8.0,
+            top: 4.0,
+            ..Default::default()
+        };
+        tabs.header_layout.height = Dimension::Length(28.0);
+        tabs.header_layout.min_width = Dimension::Length(0.0);
+        tabs.panel_layout.height = Dimension::Length(0.0);
+        let view = tabs.build(|_| zui_widgets::column(Vec::new()).build())?;
+        if let Some(tree) = &mut self.tab_tree {
+            tree.reconcile(view)?;
+        } else {
+            self.tab_tree = Some(Tree::from_view(view, Default::default())?);
+        }
+        self.tab_tree.as_mut().unwrap().layout_with_text(
+            &mut self.tab_layout,
+            &mut self.ui_text.service,
+            Size::new(self.viewport.width, BAR),
+        )?;
+        Ok(())
     }
-    fn close_rect(&self, index: usize) -> Rect {
-        Rect::new(
-            8.0 + (index + 1) as f64 * self.tab_width() - 32.0,
-            12.0,
-            24.0,
-            24.0,
-        )
+    fn dispatch_tabs(&mut self, event: InputEvent) -> Result<(), ApplicationError> {
+        self.sync_tab_tree()?;
+        let result = self.tab_tree.as_mut().unwrap().dispatch_input(event)?;
+        for action in result.actions {
+            if let Some(change) = action.action.payload::<TabChanged>() {
+                if let Some(index) = self.tab_ids.iter().position(|id| *id == change.selected) {
+                    self.switch(index);
+                }
+            } else if let Some(close) = action.action.payload::<TabCloseRequested>() {
+                if let Some(index) = self.tab_ids.iter().position(|id| *id == close.id) {
+                    self.close(index);
+                }
+            }
+        }
+        Ok(())
     }
     fn add_rect(&self) -> Rect {
+        Rect::new(12.0 + self.tab_strip_width(), 4.0, 32.0, 28.0)
+    }
+    fn settings_rect(&self) -> Rect {
+        Rect::new((self.viewport.width - 30.0).max(0.0), 6.0, 24.0, 24.0)
+    }
+    fn dialog_geometry(&self) -> (f64, f64, f64, f64) {
+        let w = (self.viewport.width - 24.0).clamp(0.0, 520.0);
+        let h = (self.viewport.height - 24.0).clamp(0.0, 360.0);
+        (
+            (self.viewport.width - w) / 2.0,
+            (self.viewport.height - h) / 2.0,
+            w,
+            h,
+        )
+    }
+    fn dialog_done_rect(&self) -> Rect {
+        let (x, y, w, h) = self.dialog_geometry();
         Rect::new(
-            12.0 + self.tabs.len() as f64 * self.tab_width(),
-            8.0,
+            x + (w - 100.0).max(0.0),
+            y + (h - 52.0).max(0.0),
+            80.0_f64.min(w),
+            32.0,
+        )
+    }
+    fn dialog_toggle_rect(&self) -> Rect {
+        let (x, y, w, h) = self.dialog_geometry();
+        Rect::new(
+            x + 16.0,
+            y + 66.0,
+            (w - 32.0).max(0.0),
+            (h - 130.0).clamp(0.0, 40.0),
+        )
+    }
+    fn font_control_rect(&self, index: usize) -> Rect {
+        let (x, y, w, _) = self.dialog_geometry();
+        Rect::new(
+            x + if index.is_multiple_of(2) {
+                20.0
+            } else {
+                (w - 52.0).max(20.0)
+            },
+            y + if index < 2 { 122.0 } else { 174.0 },
             32.0,
             32.0,
         )
+    }
+    fn change_font(&mut self, direction: isize, size_delta: f32) {
+        let current = self
+            .font_families
+            .iter()
+            .position(|f| f == self.text.font_family())
+            .unwrap_or(0);
+        if self.font_families.is_empty() {
+            return;
+        }
+        let next =
+            (current as isize + direction).rem_euclid(self.font_families.len() as isize) as usize;
+        let family = if direction == 0 {
+            self.text.font_family().to_owned()
+        } else {
+            self.font_families[next].clone()
+        };
+        match self
+            .text
+            .configure(&family, self.text.font_size() + size_delta)
+        {
+            Ok(()) => {
+                self.notice.clear();
+                self.preedit.clear();
+                self.ime_generation += 1;
+                let size = self.dimensions();
+                for tab in &mut self.tabs {
+                    tab.resize(size);
+                }
+            }
+            Err(e) => self.notice = format!("Font: {e}"),
+        }
+    }
+    fn set_settings_open(&mut self, open: bool) {
+        if let Some(tree) = &mut self.tab_tree {
+            tree.cancel_input();
+        }
+        self.settings_open = open;
+        self.ime_generation += 1;
+        self.preedit.clear();
+        self.selecting = false;
+        self.mouse_button = None;
+    }
+    fn paint_settings(&mut self, painter: &mut Painter<'_>) -> Result<(), ApplicationError> {
+        let (x, y, w, h) = self.dialog_geometry();
+        // An opaque backdrop prevents terminal text competing with the dialog.
+        painter.fill_rect(
+            Rect::new(
+                0.0,
+                BAR,
+                self.viewport.width,
+                (self.viewport.height - BAR).max(0.0),
+            ),
+            Color::rgb(34, 32, 46),
+        );
+        painter.fill(rounded_rect(x, y, w, h, 16.0), Color::rgb(250, 248, 255));
+        let ink = Color::rgb(89, 83, 108);
+        let mut result = Ok(());
+        painter.with_clip(Path::rectangle(Rect::new(x, y, w, h)), |p| {
+            result = (|| {
+                self.ui_text.paint(p, "Settings", x + 20.0, y + 20.0, ink)?;
+                let toggle = self.dialog_toggle_rect();
+                p.fill(Path::rectangle(toggle), Color::rgb(233, 228, 245));
+                self.ui_text.paint(
+                    p,
+                    if self.cursor_blink {
+                        "[x] Blink cursor"
+                    } else {
+                        "[ ] Blink cursor"
+                    },
+                    x + 24.0,
+                    y + 76.0,
+                    ink,
+                )?;
+                for (i, label) in ["<", ">", "-", "+"].iter().enumerate() {
+                    let rect = self.font_control_rect(i);
+                    p.fill(Path::rectangle(rect), Color::rgb(233, 228, 245));
+                    let bx = x + if i.is_multiple_of(2) {
+                        30.0
+                    } else {
+                        (w - 42.0).max(30.0)
+                    };
+                    self.ui_text
+                        .paint(p, label, bx, y + if i < 2 { 128.0 } else { 180.0 }, ink)?;
+                }
+                let limit = ((w - 136.0) / self.ui_text.cell_width).max(0.0) as usize;
+                let family: String = self.text.font_family().chars().take(limit).collect();
+                self.ui_text.paint(p, &family, x + 68.0, y + 128.0, ink)?;
+                self.ui_text.paint(
+                    p,
+                    &format!("Font size: {}", self.text.font_size()),
+                    x + 68.0,
+                    y + 180.0,
+                    ink,
+                )?;
+                self.ui_text.paint(
+                    p,
+                    "Use a monospace font for terminal text.",
+                    x + 20.0,
+                    y + 222.0,
+                    ink,
+                )?;
+                let message: String = if self.notice.is_empty() {
+                    if self.font_families.len() <= 1 {
+                        "Discovering monospace fonts..."
+                    } else {
+                        "Session only. Arrows: font / size"
+                    }
+                } else {
+                    &self.notice
+                }
+                .chars()
+                .take(((w - 40.0) / self.ui_text.cell_width).max(0.0) as usize)
+                .collect();
+                self.ui_text.paint(p, &message, x + 20.0, y + 250.0, ink)?;
+                p.fill(
+                    Path::rectangle(self.dialog_done_rect()),
+                    Color::rgb(133, 111, 190),
+                );
+                self.ui_text.paint(
+                    p,
+                    "Done",
+                    x + (w - 100.0).max(0.0) + 22.0,
+                    y + (h - 52.0).max(0.0) + 6.0,
+                    Color::WHITE,
+                )
+            })();
+        });
+        result
     }
     fn term_rect(&self) -> Rect {
         Rect::new(
             PAD,
             BAR + PAD,
             (self.viewport.width - PAD * 2.0).max(0.0),
-            (self.viewport.height - BAR - FOOTER - PAD * 2.0).max(0.0),
+            (self.viewport.height - BAR - PAD * 2.0).max(0.0),
         )
     }
     fn point_in_grid(&self, p: Point) -> (TermPoint, Side) {
@@ -318,6 +577,66 @@ impl TerminalApp {
         true
     }
     fn input(&mut self, event: InputEvent) {
+        if self.settings_open {
+            match event {
+                InputEvent::ModifiersChanged(m) => self.modifiers = m,
+                InputEvent::PointerMoved(p) => self.pointer = p,
+                InputEvent::PointerLeft => self.pointer = Point::new(-1.0, -1.0),
+                InputEvent::Key(key) if key.pressed && !key.repeat => match key.key {
+                    Key::Escape | Key::Enter => self.set_settings_open(false),
+                    Key::ArrowLeft => self.change_font(-1, 0.0),
+                    Key::ArrowRight => self.change_font(1, 0.0),
+                    Key::ArrowUp => self.change_font(0, 1.0),
+                    Key::ArrowDown => self.change_font(0, -1.0),
+                    Key::Space => {
+                        self.cursor_blink = !self.cursor_blink;
+                        self.blink = true;
+                    }
+                    _ => {}
+                },
+                InputEvent::PointerButton {
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    position,
+                } => {
+                    if let Some(p) = position {
+                        self.pointer = p;
+                    }
+                    if self.dialog_done_rect().contains(self.pointer)
+                        || self.settings_rect().contains(self.pointer)
+                    {
+                        self.set_settings_open(false);
+                    } else if let Some(i) =
+                        (0..4).find(|&i| self.font_control_rect(i).contains(self.pointer))
+                    {
+                        match i {
+                            0 => self.change_font(-1, 0.0),
+                            1 => self.change_font(1, 0.0),
+                            2 => self.change_font(0, -1.0),
+                            _ => self.change_font(0, 1.0),
+                        }
+                    } else if self.dialog_toggle_rect().contains(self.pointer) {
+                        self.cursor_blink = !self.cursor_blink;
+                        self.blink = true;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if matches!(
+            &event,
+            InputEvent::PointerMoved(_)
+                | InputEvent::PointerButton { .. }
+                | InputEvent::PointerLeft
+        ) {
+            if let Err(error) = self.dispatch_tabs(event.clone()) {
+                self.notice = error.to_string();
+            }
+            if self.tabs.is_empty() {
+                return;
+            }
+        }
         match event {
             InputEvent::Key(key) => self.keyboard(key),
             InputEvent::ModifiersChanged(m) => self.modifiers = m,
@@ -361,18 +680,11 @@ impl TerminalApp {
                 self.mouse_button = if pressed { Some(code) } else { None };
                 if self.pointer.y < BAR {
                     if pressed && button == PointerButton::Primary {
-                        if self.add_rect().contains(self.pointer) {
+                        if self.settings_rect().contains(self.pointer) {
+                            self.set_settings_open(true);
+                        } else if self.add_rect().contains(self.pointer) {
                             if let Err(e) = self.add_tab() {
                                 self.notice = e.to_string();
-                            }
-                        } else if let Some(i) =
-                            (0..self.tabs.len()).find(|&i| self.tab_rect(i).contains(self.pointer))
-                        {
-                            if self.tab_width() >= 80.0 && self.close_rect(i).contains(self.pointer)
-                            {
-                                self.close(i);
-                            } else {
-                                self.switch(i);
                             }
                         }
                     }
@@ -470,6 +782,10 @@ impl TerminalApp {
                 );
             }
         }
+        let cursor_cell = cells
+            .iter()
+            .find(|(point, _)| *point == cursor.point)
+            .map(|(_, cell)| cell.clone());
         for (point, cell) in cells {
             let row = point.line.0 + offset as i32;
             if row < 0 {
@@ -498,11 +814,17 @@ impl TerminalApp {
                 if let Some(extra) = cell.zerowidth() {
                     value.extend(extra);
                 }
-                if cell.flags.contains(Flags::WIDE_CHAR) {
-                    self.text.paint_wide_cell(painter, &value, x, y, fg)?;
-                } else {
-                    self.text.paint(painter, &value, x, y, fg)?;
-                }
+                self.text.paint_cell(
+                    painter,
+                    &value,
+                    Point::new(x, y),
+                    if cell.flags.contains(Flags::WIDE_CHAR) {
+                        2
+                    } else {
+                        1
+                    },
+                    fg,
+                )?;
             }
             if cell.flags.intersects(Flags::ALL_UNDERLINES) {
                 painter.fill_rect(Rect::new(x, y + ch - 2.0, width, 1.0), fg);
@@ -519,18 +841,29 @@ impl TerminalApp {
         {
             let x = PAD + cursor.point.column.0 as f64 * cw;
             let y = BAR + PAD + f64::from(row) * ch;
-            match cursor.shape {
-                CursorShape::Beam if self.focused => {
-                    painter.fill_rect(Rect::new(x, y, 2.0, ch), ACCENT)
+            let wide = cursor_cell
+                .as_ref()
+                .is_some_and(|cell| cell.flags.contains(Flags::WIDE_CHAR));
+            painter.fill_rect(
+                Rect::new(x, y, if wide { 2.0 * cw } else { cw }, ch),
+                ACCENT,
+            );
+            // Redraw the cell over the solid cursor so text remains readable.
+            if let Some(cell) = cursor_cell
+                .as_ref()
+                .filter(|cell| cell.c != ' ' && !cell.flags.contains(Flags::HIDDEN))
+            {
+                let mut value = cell.c.to_string();
+                if let Some(extra) = cell.zerowidth() {
+                    value.extend(extra);
                 }
-                CursorShape::Underline if self.focused => {
-                    painter.fill_rect(Rect::new(x, y + ch - 2.0, cw, 2.0), ACCENT)
-                }
-                _ => painter.stroke(
-                    Path::rectangle(Rect::new(x + 0.5, y + 0.5, cw - 1.0, ch - 1.0)),
-                    ACCENT,
-                    1.0,
-                ),
+                self.text.paint_cell(
+                    painter,
+                    &value,
+                    Point::new(x, y),
+                    if wide { 2 } else { 1 },
+                    BG,
+                )?;
             }
             if !self.preedit.is_empty() {
                 painter.fill_rect(
@@ -554,7 +887,7 @@ impl Application for TerminalApp {
         BG
     }
     fn ime_request(&self) -> Option<ImeRequest> {
-        if !self.focused || self.tabs.is_empty() {
+        if self.settings_open || !self.focused || self.tabs.is_empty() {
             return None;
         }
         let term = self.tabs[self.active].term.lock();
@@ -601,6 +934,11 @@ impl Application for TerminalApp {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                if !focused {
+                    if let Some(tree) = &mut self.tab_tree {
+                        tree.cancel_input();
+                    }
+                }
                 self.selecting = false;
                 self.mouse_button = None;
                 if !focused {
@@ -625,7 +963,14 @@ impl Application for TerminalApp {
         for tab in &mut self.tabs {
             redraw |= tab.poll();
         }
-        let blink = elapsed.as_millis() % 1000 < 500;
+        if self.settings_open {
+            let fonts = self.text.font_families();
+            if fonts != self.font_families {
+                self.font_families = fonts;
+                redraw = true;
+            }
+        }
+        let blink = !self.cursor_blink || elapsed.as_millis() % 1000 < 500;
         redraw |= blink != self.blink;
         self.blink = blink;
         Ok(WindowAction {
@@ -644,106 +989,44 @@ impl Application for TerminalApp {
         if self.tabs.is_empty() {
             return Ok(());
         }
+        self.sync_tab_tree()?;
         let mut painter = scene.painter();
-        let chrome = Color::rgb(233, 228, 245);
-        let ink = Color::rgb(89, 83, 108);
-        let muted = Color::rgb(120, 111, 143);
+        let chrome = Color::rgb(28, 33, 45);
+        let muted = Color::rgb(137, 148, 168);
         painter.fill_rect(Rect::new(0.0, 0.0, self.viewport.width, BAR), chrome);
         painter.fill_rect(
-            Rect::new(0.0, BAR - 3.0, self.viewport.width, 3.0),
-            Color::rgb(244, 241, 250),
+            Rect::new(0.0, BAR - 1.0, self.viewport.width, 1.0),
+            Color::rgb(32, 38, 51),
         );
-        let width = self.tab_width();
-        for (i, tab) in self.tabs.iter().enumerate() {
-            let x = 8.0 + i as f64 * width;
-            let w = (width - 4.0).max(0.0);
-            if i == self.active {
-                painter.fill(
-                    rounded_rect(x, 8.0, w, 36.0, 18.0),
-                    Color::rgb(216, 208, 231),
-                );
-                painter.fill(
-                    rounded_rect(x, 6.0, w, 36.0, 18.0),
-                    Color::rgb(250, 248, 255),
-                );
-                painter.stroke(
-                    rounded_rect(x + 0.5, 6.5, (w - 1.0).max(0.0), 35.0, 17.5),
-                    Color::rgb(202, 191, 225),
-                    1.0,
-                );
-            } else if self.tab_rect(i).contains(self.pointer) {
-                painter.fill(
-                    rounded_rect(x, 6.0, w, 36.0, 18.0),
-                    Color::rgb(241, 237, 250),
-                );
-            }
-            let close_hovered = self.close_rect(i).contains(self.pointer);
-            let mut error = None;
-            painter.with_clip(Path::rectangle(self.tab_rect(i)), |p| {
-                if width >= 80.0 {
-                    let icon = if tab.exited {
-                        muted
-                    } else {
-                        Color::rgb(133, 111, 190)
-                    };
-                    p.fill(rounded_rect(x + 12.0, 16.0, 18.0, 16.0, 4.0), icon);
-                    let mut chevron = Path::new();
-                    chevron.move_to(Point::new(x + 16.0, 20.0));
-                    chevron.line_to(Point::new(x + 19.5, 24.0));
-                    chevron.line_to(Point::new(x + 16.0, 28.0));
-                    p.stroke(chevron, Color::WHITE, 1.4);
-                    p.fill_rect(Rect::new(x + 21.0, 27.0, 5.0, 1.4), Color::WHITE);
-                }
-                let left = if width >= 80.0 { 38.0 } else { 8.0 };
-                let right = if width >= 80.0 { 34.0 } else { 8.0 };
-                let max_chars = ((w - left - right) / self.text.cell_width).max(0.0) as usize;
-                let title: String = tab.title.chars().filter(|c| !c.is_control()).collect();
-                let title = if tab.exited {
-                    format!("{title} · done")
-                } else {
-                    title
-                };
-                let label = if title.chars().count() > max_chars && max_chars > 0 {
-                    format!("{}…", title.chars().take(max_chars - 1).collect::<String>())
-                } else {
-                    title.chars().take(max_chars).collect()
-                };
-                if let Err(e) = self.text.paint(p, &label, x + left, 14.0, ink) {
-                    error = Some(e);
-                }
-                if width >= 80.0 {
-                    let cx = x + width - 20.0;
-                    if close_hovered {
-                        p.fill(
-                            rounded_rect(cx - 12.0, 12.0, 24.0, 24.0, 12.0),
-                            Color::rgb(223, 215, 238),
-                        );
-                    }
-                    let mut cross = Path::new();
-                    cross.move_to(Point::new(cx - 3.5, 20.5));
-                    cross.line_to(Point::new(cx + 3.5, 27.5));
-                    cross.move_to(Point::new(cx + 3.5, 20.5));
-                    cross.line_to(Point::new(cx - 3.5, 27.5));
-                    p.stroke(cross, muted, 1.5);
-                }
-            });
-            if let Some(e) = error {
-                return Err(e);
-            }
-        }
-        let ax = 28.0 + self.tabs.len() as f64 * width;
+        painter.append(&self.tab_tree.as_mut().unwrap().scene()?);
+        let ax = 28.0 + self.tab_strip_width();
         if self.add_rect().contains(self.pointer) {
             painter.fill(
-                rounded_rect(ax - 16.0, 8.0, 32.0, 32.0, 16.0),
-                Color::rgb(220, 211, 237),
+                rounded_rect(ax - 16.0, 4.0, 32.0, 28.0, 14.0),
+                Color::rgb(45, 54, 71),
             );
         }
         let mut plus = Path::new();
-        plus.move_to(Point::new(ax - 5.0, 24.0));
-        plus.line_to(Point::new(ax + 5.0, 24.0));
-        plus.move_to(Point::new(ax, 19.0));
-        plus.line_to(Point::new(ax, 29.0));
+        plus.move_to(Point::new(ax - 5.0, 18.0));
+        plus.line_to(Point::new(ax + 5.0, 18.0));
+        plus.move_to(Point::new(ax, 13.0));
+        plus.line_to(Point::new(ax, 23.0));
         painter.stroke(plus, muted, 1.7);
+        let sx = (self.viewport.width - 30.0).max(0.0);
+        if self.settings_open || self.settings_rect().contains(self.pointer) {
+            painter.fill(
+                rounded_rect(sx, 6.0, 24.0, 24.0, 7.0),
+                Color::rgb(45, 54, 71),
+            );
+        }
+        // Sliders icon remains legible without depending on symbol font coverage.
+        for (dy, knob) in [(13.0, 8.0), (18.0, 16.0), (23.0, 10.0)] {
+            painter.fill_rect(Rect::new(sx + 5.0, dy, 14.0, 1.2), muted);
+            painter.fill(
+                rounded_rect(sx + knob - 1.5, dy - 1.5, 3.0, 4.2, 1.5),
+                muted,
+            );
+        }
         let mut error = None;
         painter.with_clip(Path::rectangle(self.term_rect()), |p| {
             if let Err(e) = self.paint_terminal(p) {
@@ -753,26 +1036,9 @@ impl Application for TerminalApp {
         if let Some(e) = error {
             return Err(e);
         }
-        let y = (self.viewport.height - FOOTER).max(BAR);
-        painter.fill_rect(
-            Rect::new(0.0, y, self.viewport.width, FOOTER),
-            Color::rgb(28, 33, 45),
-        );
-        let tab = &self.tabs[self.active];
-        let status = if !self.notice.is_empty() {
-            self.notice.clone()
-        } else if tab.exited {
-            "Process exited · close this tab or create a new one".into()
-        } else {
-            format!("{} / {}    {} × {}    New: Cmd/Ctrl+Shift+T   Switch: Ctrl+Tab   Copy/Paste: Cmd/Ctrl+Shift+C/V", self.active + 1, self.tabs.len(), tab.size.num_cols, tab.size.num_lines)
-        };
-        self.text.paint(
-            &mut painter,
-            &status,
-            PAD,
-            y + 3.0,
-            Color::rgb(133, 145, 165),
-        )?;
+        if self.settings_open {
+            self.paint_settings(&mut painter)?;
+        }
         Ok(())
     }
 }
@@ -830,6 +1096,97 @@ mod tests {
     }
 
     #[test]
+    fn font_settings_resize_all_tabs_without_changing_ui_text() {
+        let mut app =
+            TerminalApp::with_shell(None, Some(Shell::new("/bin/sh".into(), vec![]))).unwrap();
+        app.add_tab().unwrap();
+        let old_cols = app.tabs[0].size.num_cols;
+        let ui_size = app.ui_text.font_size();
+        let family = app.text.font_family().to_owned();
+        app.change_font(0, 6.0);
+        assert_eq!(app.text.font_size(), 20.0);
+        assert_eq!(app.text.font_family(), family);
+        assert_eq!(app.ui_text.font_size(), ui_size);
+        assert!(app.tabs[0].size.num_cols < old_cols);
+        for tab in &app.tabs {
+            assert_eq!(tab.size.num_cols, app.dimensions().num_cols);
+            assert_eq!(tab.size.num_lines, app.dimensions().num_lines);
+        }
+        app.change_font(0, 100.0);
+        assert_eq!(app.text.font_size(), 32.0);
+        app.change_font(0, -100.0);
+        assert_eq!(app.text.font_size(), 8.0);
+        app.change_font(1, 0.0);
+        assert!(app.notice.is_empty());
+    }
+
+    #[test]
+    fn settings_dialog_is_modal_and_restores_terminal_ime() {
+        let mut app =
+            TerminalApp::with_shell(None, Some(Shell::new("/bin/sh".into(), vec![]))).unwrap();
+        app.input(InputEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed: true,
+            position: Some(Point::new(982.0, 18.0)),
+        });
+        assert!(app.settings_open);
+        assert!(!app.cursor_blink);
+        assert!(app.ime_request().is_none());
+        app.input(InputEvent::ImePreedit {
+            text: "ignored".into(),
+            cursor: None,
+        });
+        assert!(app.preedit.is_empty());
+        app.input(InputEvent::Key(KeyInput {
+            key: Key::Character("t".into()),
+            pressed: true,
+            repeat: false,
+            text: None,
+            modifiers: Modifiers {
+                super_key: true,
+                ..Default::default()
+            },
+        }));
+        assert_eq!(app.tabs.len(), 1);
+        app.input(InputEvent::Key(KeyInput {
+            key: Key::Space,
+            pressed: true,
+            repeat: false,
+            text: Some(" ".into()),
+            modifiers: Modifiers::default(),
+        }));
+        assert!(app.cursor_blink);
+        app.input(InputEvent::Key(KeyInput {
+            key: Key::Space,
+            pressed: true,
+            repeat: false,
+            text: Some(" ".into()),
+            modifiers: Modifiers::default(),
+        }));
+        assert!(!app.cursor_blink);
+        let mut scene = Scene::new();
+        let metrics = WindowMetrics {
+            extent: Extent::new(1000, 680),
+            scale: 1.0,
+            occluded: false,
+        };
+        app.draw(&mut scene, metrics, Duration::ZERO).unwrap();
+        scene.validate(RenderLimits::default()).unwrap();
+        app.input(InputEvent::Key(KeyInput {
+            key: Key::Escape,
+            pressed: true,
+            repeat: false,
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+        assert!(!app.settings_open);
+        assert!(app.ime_request().is_some());
+        app.update(WindowEvent::Wake, metrics, Duration::from_millis(750))
+            .unwrap();
+        assert!(app.blink);
+    }
+
+    #[test]
     fn tab_chrome_clicks_match_visible_controls() {
         let mut app =
             TerminalApp::with_shell(None, Some(Shell::new("/bin/sh".into(), vec![]))).unwrap();
@@ -837,6 +1194,11 @@ mod tests {
             app.input(InputEvent::PointerButton {
                 button: PointerButton::Primary,
                 pressed: true,
+                position: Some(Point::new(x, y)),
+            });
+            app.input(InputEvent::PointerButton {
+                button: PointerButton::Primary,
+                pressed: false,
                 position: Some(Point::new(x, y)),
             });
         };
@@ -853,8 +1215,45 @@ mod tests {
         assert_eq!(app.active, 0);
         // Shrinking the window moves the add target with its drawing.
         app.viewport = Size::new(180.0, 400.0);
-        click(&mut app, 148.0, 24.0);
+        click(&mut app, 104.0, 24.0);
         assert_eq!(app.tabs.len(), 2);
+    }
+
+    #[test]
+    fn zui_tabs_cancel_close_and_keep_stable_session_ids() {
+        let mut app =
+            TerminalApp::with_shell(None, Some(Shell::new("/bin/sh".into(), vec![]))).unwrap();
+        app.add_tab().unwrap();
+        app.add_tab().unwrap();
+        let selected_id = app.tab_ids[2];
+        let selected_term = app.tabs[2].term.clone();
+        let pointer = |app: &mut TerminalApp, x, y, pressed| {
+            app.input(InputEvent::PointerButton {
+                button: PointerButton::Primary,
+                pressed,
+                position: Some(Point::new(x, y)),
+            });
+        };
+        // Releasing outside a close button cancels the request.
+        pointer(&mut app, 238.0, 18.0, true);
+        pointer(&mut app, 238.0, 50.0, false);
+        assert_eq!(app.tabs.len(), 3);
+        pointer(&mut app, 238.0, 18.0, true);
+        pointer(&mut app, 238.0, 18.0, false);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab_ids[app.active], selected_id);
+        assert!(std::sync::Arc::ptr_eq(
+            &app.tabs[app.active].term,
+            &selected_term
+        ));
+        app.add_tab().unwrap();
+        assert!(app.tab_ids[2].0 > selected_id.0);
+        // Modal transitions cancel any outstanding widget capture.
+        pointer(&mut app, 238.0, 18.0, true);
+        app.set_settings_open(true);
+        app.set_settings_open(false);
+        pointer(&mut app, 238.0, 18.0, false);
+        assert_eq!(app.tabs.len(), 3);
     }
 
     #[test]

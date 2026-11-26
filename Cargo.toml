@@ -13,7 +13,12 @@ zui-types = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e
 zui-input = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
 zui-paint = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
 zui-api = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-text = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-text = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2", features = ["system-fonts"] }
+
+zui-core = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-layout = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-widgets = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-theme = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -21,3 +26,6 @@ libc = "0.2"
 [profile.dev]
 debug = 0
 incremental = false
+
+[dev-dependencies]
+zui-render-cpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }

@@ -122,7 +122,7 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
  "x11rb 0.13.2",
 ]
 
@@ -605,9 +605,17 @@ dependencies = [
  "hashbrown 0.17.1",
  "linebender_resource_handle",
  "memmap2",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-text",
+ "objc2-foundation",
  "parlance",
  "read-fonts",
+ "roxmltree",
  "smallvec",
+ "windows",
+ "windows-core",
+ "yeslogic-fontconfig-sys",
 ]
 
 [[package]]
@@ -1457,6 +1465,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-text"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
+dependencies = [
+ "bitflags",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-core-video"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1947,6 +1965,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2258,12 +2285,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "taffy"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c8480887e8803986d96a7173729565520d4bbb721ad6b7ad6941a22897207aa"
+dependencies = [
+ "serde",
+ "slotmap",
+ "smallvec",
+]
+
+[[package]]
 name = "term"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8c27177b12a6399ffc08b98f76f7c9a1f4fe9fc967c784c5a071fa8d93cf7e1"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2471,6 +2509,18 @@ dependencies = [
  "peniko",
  "smallvec",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vello_cpu"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed1fec424fbba6acf6cbc78bb526447eb77590d95f40419d598870fe37535212"
+dependencies = [
+ "bytemuck",
+ "glifo",
+ "hashbrown 0.17.1",
+ "vello_common",
 ]
 
 [[package]]
@@ -3084,15 +3134,6 @@ dependencies = [
 
 [[package]]
 name = "windows-sys"
-version = "0.52.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
 version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
@@ -3511,6 +3552,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
+name = "yeslogic-fontconfig-sys"
+version = "6.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d8b8abf912b9a29ff112e1671c97c33636903d13a69712037190e6805af4f76"
+dependencies = [
+ "dlib",
+ "once_cell",
+ "pkg-config",
+]
+
+[[package]]
 name = "yoke"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3541,11 +3593,16 @@ dependencies = [
  "libc",
  "zui-api",
  "zui-app",
+ "zui-core",
  "zui-input",
+ "zui-layout",
  "zui-paint",
  "zui-platform",
+ "zui-render-cpu",
  "zui-text",
+ "zui-theme",
  "zui-types",
+ "zui-widgets",
 ]
 
 [[package]]
@@ -3682,6 +3739,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zui-layout"
+version = "0.1.0"
+source = "git+https://github.com/zero-robotic/zero-ui?rev=1fcc39669e1f51494169bfea3af10d7e6cf845a2#1fcc39669e1f51494169bfea3af10d7e6cf845a2"
+dependencies = [
+ "taffy",
+ "zui-api",
+ "zui-types",
+]
+
+[[package]]
 name = "zui-paint"
 version = "0.1.0"
 source = "git+https://github.com/zero-robotic/zero-ui?rev=1fcc39669e1f51494169bfea3af10d7e6cf845a2#1fcc39669e1f51494169bfea3af10d7e6cf845a2"
@@ -3698,6 +3765,17 @@ dependencies = [
  "zui-input",
  "zui-paint",
  "zui-types",
+]
+
+[[package]]
+name = "zui-render-cpu"
+version = "0.1.0"
+source = "git+https://github.com/zero-robotic/zero-ui?rev=1fcc39669e1f51494169bfea3af10d7e6cf845a2#1fcc39669e1f51494169bfea3af10d7e6cf845a2"
+dependencies = [
+ "vello_cpu",
+ "zui-paint",
+ "zui-types",
+ "zui-vello",
 ]
 
 [[package]]
@@ -3723,9 +3801,18 @@ version = "0.1.0"
 source = "git+https://github.com/zero-robotic/zero-ui?rev=1fcc39669e1f51494169bfea3af10d7e6cf845a2#1fcc39669e1f51494169bfea3af10d7e6cf845a2"
 dependencies = [
  "parley",
+ "skrifa",
  "unicode-segmentation",
  "zui-api",
  "zui-paint",
+ "zui-types",
+]
+
+[[package]]
+name = "zui-theme"
+version = "0.1.0"
+source = "git+https://github.com/zero-robotic/zero-ui?rev=1fcc39669e1f51494169bfea3af10d7e6cf845a2#1fcc39669e1f51494169bfea3af10d7e6cf845a2"
+dependencies = [
  "zui-types",
 ]
 
@@ -3743,5 +3830,17 @@ dependencies = [
  "skrifa",
  "vello_common",
  "zui-paint",
+ "zui-types",
+]
+
+[[package]]
+name = "zui-widgets"
+version = "0.1.0"
+source = "git+https://github.com/zero-robotic/zero-ui?rev=1fcc39669e1f51494169bfea3af10d7e6cf845a2#1fcc39669e1f51494169bfea3af10d7e6cf845a2"
+dependencies = [
+ "unicode-segmentation",
+ "zui-api",
+ "zui-paint",
+ "zui-theme",
  "zui-types",
 ]

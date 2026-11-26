@@ -21,7 +21,7 @@ fn main() -> Result<(), ApplicationError> {
                 ))
             }
             "--help" | "-h" => {
-                println!("zero-term [--smoke-ms N]\nFont: ZERO_TERM_FONT; CJK fallback: ZERO_TERM_FALLBACK_FONT\nNew/close tab: Cmd+T/W or Ctrl+Shift+T/W\nSwitch: Ctrl+Tab / Ctrl+Shift+Tab; direct: Cmd+1..9 or Ctrl+Shift+1..9\nCopy/paste: Cmd+C/V or Ctrl+Shift+C/V; scroll: wheel or Shift+PageUp/PageDown");
+                println!("zero-term [--smoke-ms N]\nFont: ZERO_TERM_FONT; CJK fallback: ZERO_TERM_FALLBACK_FONT; symbols: ZERO_TERM_SYMBOL_FONT\nNew/close tab: Cmd+T/W or Ctrl+Shift+T/W\nSwitch: Ctrl+Tab / Ctrl+Shift+Tab; direct: Cmd+1..9 or Ctrl+Shift+1..9\nCopy/paste: Cmd+C/V or Ctrl+Shift+C/V; scroll: wheel or Shift+PageUp/PageDown");
                 return Ok(());
             }
             _ => return Err(format!("unknown option: {arg}").into()),

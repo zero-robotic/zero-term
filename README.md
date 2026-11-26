@@ -25,6 +25,7 @@ open "target/Zero Term.app"
 
 - 每个 Tab 独立运行默认 Shell，拥有自己的 PTY、屏幕、选区和 10,000 行滚动历史。
 - Tab 显示当前前台进程的短名称（如 `zsh`、`vim`、`python3`），每 250ms 更新；超过 12 个字符时截短并加省略号。macOS/Linux 从 PTY 前台进程组读取，忽略 Shell 的 OSC 路径标题。
+- 标签栏使用 zui `TabsView` 控件，布局、选中态和关闭交互由控件管理；终端会话独立持有，切换时不重建 Shell。
 - 点击 `+` 新建 Tab，点击标签切换，点击 `×` 关闭。关闭最后一个 Tab 时退出窗口。
 - Shell 退出后保留屏幕并标注 `done`，方便查看最后输出。
 - 窗口尺寸变化同步到所有 Tab 的网格和 PTY。
@@ -48,6 +49,8 @@ open "target/Zero Term.app"
 
 ## 字体
 
+点击标签栏右侧配置按钮，可用 `<` / `>` 选择通过等宽度量验证的已安装字体，用 `-` / `+` 调整终端字号（8–32）。方向键左右切换字体、上下调整字号；比例字体不能作为终端主字体。修改即时同步所有标签页，仅本次运行生效，界面字号不变。
+
 自动查找 Menlo、DejaVu Sans Mono、Liberation Mono 或 Consolas。可指定字体文件：
 
 ```sh
@@ -56,7 +59,16 @@ ZERO_TERM_FALLBACK_FONT=/path/to/cjk.ttc \
 cargo run --locked
 ```
 
-中文回退字体默认查找 Hiragino Sans GB、Noto Sans CJK 或微软雅黑。字体从本机读取，不随项目分发。
+中文回退字体默认查找 Hiragino Sans GB、Noto Sans CJK 或微软雅黑。启用系统字体发现，并将已安装的 Nerd Font / Powerline 字体追加到回退列表，优先使用 Symbols Nerd Font Mono。字体从本机读取，不随项目分发。
+
+Windows 上的 WSL 提示符图标由 Windows 端绘制：图标字体需要安装在 Windows 中，或用 `ZERO_TERM_SYMBOL_FONT` 指定可读取的字体文件。只在 WSL 内安装字体不会自动生效。例如在 PowerShell 中：
+
+```powershell
+$env:ZERO_TERM_SYMBOL_FONT = "D:\Fonts\SymbolsNerdFontMono-Regular.ttf"
+cargo run --locked
+```
+
+该变量只添加图标回退，不改变主字体与终端网格尺寸。更换或安装字体后需重启应用。未安装或指定包含对应字形的字体时，仍可能显示缺字符号。
 
 ## 验证
 
@@ -99,3 +111,5 @@ cargo run --locked -- --smoke-ms 1500
 结论：对本终端项目，业务代码小幅简化，构建配置稍有增加，核心终端复杂度不变。对表单、按钮等控件型业务，新响应式接口有望减少状态到视图的同步代码；局部刷新与任务能力也引入新的学习成本。本次没有把终端改写成响应式控件，因此不将这部分潜在收益当作已验证的结果。
 
 后续升级到 `1fcc396`：上游将 winit 升级到 `0.31.0-beta.4`，用于修复混合 DPI 显示器之间拖动窗口的问题。此次 zui 的应用、输入和绘制公共接口保持兼容，终端业务逻辑无需调整，继续使用 GPU 后端。
+
+终端网格统一使用主字体的固定前进宽度，行高与基线共同考虑拉丁文和 CJK 回退字体。中文按终端协议占两列，在字体配置阶段按汉字前进宽度统一校准 CJK 字号，避免中文偏小、字间松散；标点保留相同比例，不逐字缩放。字体回退链排除以点开头的内部界面字体；单列、双列及光标文字共用定位与裁剪。不同字体组合仍可能留有自然空白，字体切换失败时保留原配置。
