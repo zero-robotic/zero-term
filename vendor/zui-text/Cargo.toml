@@ -1,0 +1,20 @@
+[package]
+name = "zui-text"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+system-fonts = ["parley/system"]
+
+[dependencies]
+zui-types = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-api = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-paint = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+parley = { version = "=0.12.0", default-features = false, features = ["std", "complex-scripts"] }
+unicode-segmentation = { version = "=1.13.3", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

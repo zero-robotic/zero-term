@@ -5,6 +5,29 @@ use zui_paint::Painter;
 use zui_text::{ParleyText, TextLimits};
 use zui_types::{Affine, Color};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CellStyle {
+    pub bold: bool,
+    pub italic: bool,
+}
+impl From<alacritty_terminal::term::cell::Flags> for CellStyle {
+    fn from(flags: alacritty_terminal::term::cell::Flags) -> Self {
+        use alacritty_terminal::term::cell::Flags;
+        Self {
+            bold: flags.contains(Flags::BOLD),
+            italic: flags.contains(Flags::ITALIC),
+        }
+    }
+}
+
+fn parse_weight(value: &str) -> Result<u16, ApplicationError> {
+    value
+        .parse::<u16>()
+        .ok()
+        .filter(|n| (1..=1000).contains(n))
+        .ok_or_else(|| "ZERO_TERM_FONT_WEIGHT must be an integer from 1 to 1000".into())
+}
+
 fn is_symbol_family(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.contains("nerd font") || name.contains("nerd mono") || name.contains("powerline")
@@ -72,7 +95,8 @@ fn grid_metrics(
 pub struct TextPainter {
     pub(crate) service: ParleyText,
     style: TextStyle,
-    cache: HashMap<String, TextLayout>,
+    cache: HashMap<(String, u16, bool), TextLayout>,
+    normal_weight: u16,
 
     baseline: f32,
     fallback_families: Vec<String>,
@@ -153,7 +177,7 @@ impl TextPainter {
         let style = TextStyle {
             families,
             font_size: 14.0,
-            line_height: 1.4,
+            line_height: 1.2,
             align: TextAlign::Start,
         };
         let (cell_width, cell_height, baseline) = grid_metrics(&mut service, &style)?;
@@ -162,10 +186,22 @@ impl TextPainter {
             style: style.clone(),
             fallback_families: style.families.clone(),
             cache: HashMap::new(),
+            normal_weight: 400,
             baseline,
             cell_width,
             cell_height,
         })
+    }
+    pub fn configure_weight_from_env(&mut self) -> Result<(), ApplicationError> {
+        match std::env::var("ZERO_TERM_FONT_WEIGHT") {
+            Ok(value) => {
+                self.normal_weight = parse_weight(&value)?;
+                self.cache.clear();
+            }
+            Err(std::env::VarError::NotPresent) => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
     }
     pub fn font_families(&mut self) -> Vec<String> {
         static CATALOG: std::sync::OnceLock<Arc<std::sync::Mutex<Vec<String>>>> =
@@ -247,25 +283,50 @@ impl TextPainter {
         origin: zui_types::Point,
         color: Color,
     ) -> Result<(), ApplicationError> {
-        self.cache_layout(text)?;
-        let layout = &self.cache[text];
-        let dy = f64::from(self.baseline - layout.first_baseline.unwrap_or(self.baseline));
+        self.paint_styled_cell(painter, text, origin, color, CellStyle::default())
+    }
+    pub fn paint_styled_cell(
+        &mut self,
+        painter: &mut Painter<'_>,
+        text: &str,
+        origin: zui_types::Point,
+        color: Color,
+        attributes: CellStyle,
+    ) -> Result<(), ApplicationError> {
+        let weight = if attributes.bold {
+            self.normal_weight.max(700)
+        } else {
+            self.normal_weight
+        };
+        let baseline = self.baseline;
+        let layout = self.cached_layout(text, weight, attributes.italic)?;
+        let dy = f64::from(baseline - layout.first_baseline.unwrap_or(baseline));
         layout.paint_at(painter, origin.x, origin.y + dy, color);
         Ok(())
     }
-    fn cache_layout(&mut self, text: &str) -> Result<(), ApplicationError> {
-        if !self.cache.contains_key(text) {
+    fn cached_layout(
+        &mut self,
+        text: &str,
+        weight: u16,
+        italic: bool,
+    ) -> Result<&TextLayout, ApplicationError> {
+        let key = (text.to_owned(), weight, italic);
+        if !self.cache.contains_key(&key) {
             if self.cache.len() >= 4096 {
                 self.cache.clear();
             }
-            let layout = self.service.layout(TextRequest {
-                text,
-                style: &self.style,
-                width: TextWidth::Unbounded,
-            })?;
-            self.cache.insert(text.to_owned(), layout);
+            let layout = self.service.layout_with_attributes(
+                TextRequest {
+                    text,
+                    style: &self.style,
+                    width: TextWidth::Unbounded,
+                },
+                weight,
+                italic,
+            )?;
+            self.cache.insert(key.clone(), layout);
         }
-        Ok(())
+        Ok(&self.cache[&key])
     }
     pub fn paint(
         &mut self,
@@ -275,8 +336,8 @@ impl TextPainter {
         y: f64,
         color: Color,
     ) -> Result<(), ApplicationError> {
-        self.cache_layout(text)?;
-        self.cache[text].paint_at(painter, x, y, color);
+        self.cached_layout(text, 400, false)?
+            .paint_at(painter, x, y, color);
         Ok(())
     }
 }
@@ -292,6 +353,51 @@ impl PaintAt for TextLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn weight_configuration_rejects_invalid_values() {
+        for value in ["", "0", "1001", "-1", "NaN", "400.5"] {
+            assert!(parse_weight(value).is_err());
+        }
+        assert_eq!(parse_weight("500").unwrap(), 500);
+    }
+
+    #[test]
+    fn styled_faces_are_distinct_and_keep_grid_and_cache_identity() {
+        let mut text = TextPainter::new().unwrap();
+        let before = (text.cell_width, text.cell_height, text.baseline);
+        let mut faces = Vec::new();
+        for (weight, italic) in [(400, false), (700, false), (400, true), (700, true)] {
+            let layout = text.cached_layout("M", weight, italic).unwrap().clone();
+            assert_eq!(layout.missing_glyph_count(), 0);
+            assert!((layout.size.width - before.0).abs() < 0.01);
+            faces.push((
+                layout.runs[0].font.clone(),
+                layout.runs[0].normalized_coords.clone(),
+            ));
+            // Exercise fallback fonts and combining marks in every style.
+            for value in ["中文", "e\u{301}", "😀"] {
+                text.cached_layout(value, weight, italic).unwrap();
+            }
+        }
+        // Default platform fonts have genuine regular and bold faces.
+        assert_ne!(
+            faces[0], faces[1],
+            "bold must select a distinct real face/variation"
+        );
+        assert_eq!(
+            faces[0].0,
+            text.cached_layout("M", 400, false).unwrap().runs[0].font
+        );
+        assert_eq!(before, (text.cell_width, text.cell_height, text.baseline));
+        let family = text.font_family().to_owned();
+        text.configure(&family, 18.0).unwrap();
+        assert!(text.cache.is_empty());
+        assert_eq!(
+            text.cached_layout("M", 700, true).unwrap().runs[0].font_size,
+            18.0
+        );
+    }
+
     #[test]
     #[ignore = "requires an installed Nerd Font or ZERO_TERM_SYMBOL_FONT"]
     fn prompt_icons_have_real_glyphs() {

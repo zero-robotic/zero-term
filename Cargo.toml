@@ -9,19 +9,19 @@ base64 = "0.22"
 png = "0.18"
 flate2 = "1"
 alacritty_terminal = "0.26.0"
-zui-app = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2", default-features = false, features = ["gpu", "clipboard"] }
-zui-platform = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-app = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde", default-features = false, features = ["gpu", "clipboard"] }
+zui-platform = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
 
-zui-types = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-input = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-paint = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-api = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-text = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2", features = ["system-fonts"] }
+zui-types = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-input = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-paint = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-api = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-text = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde", features = ["system-fonts"] }
 
-zui-core = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-layout = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-widgets = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-theme = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-core = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-layout = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-widgets = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-theme = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -31,10 +31,13 @@ debug = 0
 incremental = false
 
 [dev-dependencies]
-zui-render-cpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
-zui-render-gpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "1fcc39669e1f51494169bfea3af10d7e6cf845a2" }
+zui-render-cpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
+zui-render-gpu = { git = "https://github.com/zero-robotic/zero-ui", rev = "6fb572d76ebf47620d67fe19d4538af17fbbedde" }
 pollster = "0.4"
 
 [patch.crates-io]
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
 vte = { path = "vendor/vte" }
+
+[patch."https://github.com/zero-robotic/zero-ui"]
+zui-text = { path = "vendor/zui-text" }

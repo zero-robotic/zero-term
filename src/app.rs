@@ -85,6 +85,7 @@ impl TerminalApp {
         shell: Option<alacritty_terminal::tty::Shell>,
     ) -> Result<Self, ApplicationError> {
         let mut text = TextPainter::new()?;
+        text.configure_weight_from_env()?;
         let font_families = text.font_families();
         let mut app = Self {
             tabs: Vec::new(),
@@ -824,13 +825,19 @@ impl TerminalApp {
             if !cell.flags.intersects(
                 Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN,
             ) && cell.c != ' '
+                && !cell.c.is_control()
             {
                 let mut value = cell.c.to_string();
                 if let Some(extra) = cell.zerowidth() {
                     value.extend(extra);
                 }
-                self.text
-                    .paint_cell(painter, &value, Point::new(x, y), fg)?;
+                self.text.paint_styled_cell(
+                    painter,
+                    &value,
+                    Point::new(x, y),
+                    fg,
+                    cell.flags.into(),
+                )?;
             }
             if cell.flags.intersects(Flags::ALL_UNDERLINES) {
                 painter.fill_rect(Rect::new(x, y + ch - 2.0, width, 1.0), fg);
@@ -858,10 +865,9 @@ impl TerminalApp {
                 ACCENT,
             );
             // Redraw the cell over the solid cursor so text remains readable.
-            if let Some(cell) = cursor_cell
-                .as_ref()
-                .filter(|cell| cell.c != ' ' && !cell.flags.contains(Flags::HIDDEN))
-            {
+            if let Some(cell) = cursor_cell.as_ref().filter(|cell| {
+                cell.c != ' ' && !cell.c.is_control() && !cell.flags.contains(Flags::HIDDEN)
+            }) {
                 let mut value = cell.c.to_string();
                 if let Some(extra) = cell.zerowidth() {
                     value.extend(extra);
@@ -872,7 +878,13 @@ impl TerminalApp {
                 painter.with_clip(
                     Path::rectangle(Rect::new(x, y, if wide { 2.0 * cw } else { cw }, ch)),
                     |p| {
-                        result = self.text.paint_cell(p, &value, Point::new(x, y), BG);
+                        result = self.text.paint_styled_cell(
+                            p,
+                            &value,
+                            Point::new(x, y),
+                            BG,
+                            cell.flags.into(),
+                        );
                     },
                 );
                 result?;
@@ -1274,6 +1286,50 @@ mod tests {
     }
 
     #[test]
+    fn tabs_preserve_alignment_without_painting_control_glyphs() {
+        let mut app = TerminalApp::with_shell(
+            None,
+            Some(Shell::new(
+                "/bin/sh".into(),
+                vec!["-c".into(), "exit".into()],
+            )),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !app.tabs[0].exited && std::time::Instant::now() < deadline {
+            app.tabs[0].poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.tabs[0].exited);
+        let mut parser: Processor = Processor::new();
+        {
+            let mut term = app.tabs[0].term.lock();
+            parser.advance(&mut *term, b"\x1b[2J\x1b[Hreal\t0m0.000s\x1b[1;5H");
+            assert_eq!(term.grid()[TermPoint::new(Line(0), Column(4))].c, '\t');
+            assert_eq!(term.grid()[TermPoint::new(Line(0), Column(8))].c, '0');
+        }
+        app.blink = true;
+        let mut scene = Scene::new();
+        app.paint_terminal(&mut scene.painter()).unwrap();
+        let glyphs: Vec<_> = scene
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                Command::Glyphs {
+                    color, transform, ..
+                } => Some((color, transform)),
+                _ => None,
+            })
+            .collect();
+        // Only printable characters produce ink, including when the cursor sits on the tab.
+        assert_eq!(glyphs.len(), 12);
+        assert!(glyphs.iter().all(|(color, _)| **color == palette::FG));
+        for ((_, transform), col) in glyphs.iter().zip((0..4).chain(8..16)) {
+            assert!((transform.0[4] - PAD - f64::from(col) * app.text.cell_width).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn mixed_grid_wraps_and_cursor_reuses_the_original_glyphs() {
         let mut app = TerminalApp::with_shell(
             None,
@@ -1431,6 +1487,7 @@ mod tests {
             "Marks: e\u{301} é x\u{302}\u{301} A\u{30a} Å  日本語 한글\r\n",
             "┌──────────────┐\r\n│ 中文 ABC 123 │\r\n└──────────────┘\r\n",
             "\x1b[31;44m中文彩色 ABC\x1b[0m  selection: 中文 ABC\r\n",
+            "Style: regular \x1b[1mbold 中文\x1b[3m bold italic\x1b[22m italic\x1b[0m regular\r\n",
             "Cursor: 中文 e\u{301}\x1b[3D"
         );
         let mut metadata = format!("GPU: {}\n", gpu.adapter_name());
@@ -1543,6 +1600,133 @@ mod tests {
         std::fs::write(output.join("readme-gpu.ppm"), ppm).unwrap();
         println!("{metadata}Images: {}", output.display());
         std::fs::write(output.join("metrics.txt"), metadata).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires /usr/bin/vim; exercises real Vim through the application keyboard path"]
+    fn vim_colon_q_exits_through_keyboard_input() {
+        let mut app = TerminalApp::with_shell(
+            None,
+            Some(Shell::new(
+                "/usr/bin/vim".into(),
+                vec![
+                    "-Nu".into(),
+                    "NONE".into(),
+                    "-i".into(),
+                    "NONE".into(),
+                    "-n".into(),
+                    "--noplugin".into(),
+                    "README.md".into(),
+                ],
+            )),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            app.tabs[0].poll();
+            if app.tabs[0]
+                .term
+                .lock()
+                .mode()
+                .contains(TermMode::ALT_SCREEN)
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Vim did not enter alternate screen"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for (key, text, shift) in [
+            (Key::Escape, None, false),
+            (Key::Character(":".into()), Some(":".into()), true),
+        ] {
+            app.input(InputEvent::Key(KeyInput {
+                key,
+                text,
+                modifiers: Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+                pressed: true,
+                repeat: false,
+            }));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            app.tabs[0].poll();
+            let term = app.tabs[0].term.lock();
+            let row = i32::from(app.tabs[0].size.num_lines) - 1;
+            if term.grid()[TermPoint::new(Line(row), Column(0))].c == ':' {
+                break;
+            }
+            drop(term);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Vim did not display the ASCII colon"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for key in [Key::Character("q".into()), Key::Enter] {
+            app.input(InputEvent::Key(KeyInput {
+                key,
+                text: None,
+                modifiers: Modifiers::default(),
+                pressed: true,
+                repeat: false,
+            }));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !app.tabs[0].exited && std::time::Instant::now() < deadline {
+            app.tabs[0].poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.tabs[0].exited, "Vim did not exit after :q and Enter");
+    }
+
+    #[test]
+    fn ansi_styles_reset_and_cursor_preserves_bold_italic_face() {
+        let mut app = TerminalApp::with_shell(
+            None,
+            Some(Shell::new(
+                "/bin/sh".into(),
+                vec!["-c".into(), "exit".into()],
+            )),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !app.tabs[0].exited && std::time::Instant::now() < deadline {
+            app.tabs[0].poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.tabs[0].exited);
+        let mut parser: Processor = Processor::new();
+        parser.advance(
+            &mut *app.tabs[0].term.lock(),
+            b"\x1b[2J\x1b[HM\x1b[1mM\x1b[3mM\x1b[22mM\x1b[23mM\x1b[1;3H",
+        );
+        app.blink = true;
+        let mut scene = Scene::new();
+        app.paint_terminal(&mut scene.painter()).unwrap();
+        scene.validate(RenderLimits::default()).unwrap();
+        let runs: Vec<_> = scene
+            .commands()
+            .iter()
+            .filter_map(|command| {
+                if let Command::Glyphs { run, transform, .. } = command {
+                    Some((run, transform))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(runs.len(), 6); // Five cells and the cursor recoloring.
+        assert_ne!(runs[0].0.font, runs[1].0.font);
+        assert_eq!(runs[0].0.font, runs[4].0.font); // SGR 22/23 reset.
+        assert_eq!(runs[2].0.font, runs[5].0.font);
+        assert_eq!(runs[2].0.glyphs, runs[5].0.glyphs);
+        assert_eq!(runs[2].1, runs[5].1);
     }
 
     #[test]
