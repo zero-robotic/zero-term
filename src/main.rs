@@ -1,3 +1,6 @@
+// Launch the GUI without allocating an extra Windows console window.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod app;
 mod graphics;
 mod input;
